@@ -64,7 +64,8 @@
   .limits .state.ok { color: var(--pass); }
   .limits .win { display: flex; align-items: center; gap: 8px; }
   .limits .win b { font-weight: 600; color: var(--text); }
-  .limits .win.stale, .limits .win.stale b, .limits .asof { color: var(--faint); }
+  .limits .win.stale, .limits .win.stale b { color: var(--faint); }
+  .limits .asof, .limits .note { color: var(--muted); font-size: 12px; }
   .limits .bar { width: 56px; height: 4px; border-radius: 2px; background: var(--line); overflow: hidden; }
   .limits .bar span { display: block; height: 100%; background: var(--active); }
   .limits .bar.full span { background: var(--human); }
