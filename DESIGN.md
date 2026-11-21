@@ -92,9 +92,9 @@ reviewer is spawned, and again after syncing with `main` before the merge.
 A failing build goes straight back to the builder with the log. The gate runs
 the main checkout's copy of `checks.sh`, so a branch can't edit the checks it
 is judged by. It fails any branch that modifies or deletes a file under
-`protected_paths` (`config.json` merged with `config.local.json`) or one of the
-factory's own files, which the gate always protects: its checks, its config and
-`factory/local/`. Tests aren't
+`protected_paths` (`config.json` merged with `config.local.json`), or adds,
+modifies or deletes one of the factory's own files, which the gate always
+protects: its checks, its config and `factory/local/`. Tests aren't
 protected, since features have to update them; the code reviewer fails any
 test that was weakened, skipped or special-cased to pass. The
 builder also has a `SubagentStop` hook that runs the checks before it finishes,

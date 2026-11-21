@@ -109,7 +109,10 @@ replaces the shipped value whole. So `"ports": { "base": 6100 }` keeps the
 shipped `step`, and a local `protected_paths` lists only the project's extra
 paths. The gate always protects the factory's own files
 (`.claude/settings.json`, `factory/checks.sh`, `factory/config.json`,
-`factory/config.local.json` and `factory/local/*`) whatever the list says.
+`factory/config.local.json` and `factory/local/*`) whatever the list says, and
+fails a job that even adds one, because `factory/config.local.json` and
+`factory/local/` change the factory just by existing. Only a human creates or
+edits them, committed straight to the base branch.
 Don't add the project's tests. Features legitimately change existing tests (a
 new required field changes every fixture), and a protected test blocks the job
 with no way through. The code reviewer catches weakened or special-cased tests
