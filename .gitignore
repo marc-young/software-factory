@@ -1,3 +1,6 @@
 /factory/jobs/
 /.worktrees/
 /factory/limits.json
+/factory/resume.json
+/factory/resume.log
+/factory/resume.off
