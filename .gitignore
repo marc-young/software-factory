@@ -2,3 +2,4 @@
 /.worktrees/
 /factory/limits.json
 /factory/resume.off
+__pycache__/
