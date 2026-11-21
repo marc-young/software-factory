@@ -65,8 +65,8 @@ file: an update overwrites them.
   `factory/UPSTREAM` records the software-factory commit the shipped files came
   from. Never edit it by hand: `factory/bin/update` writes it.
 - `.claude/settings.json` stays one file, because Claude Code reads only that
-  file. The project adds its own allowlist entries there, so it is the one
-  shipped file an update has to merge rather than overwrite.
+  file. The project adds its own allowlist entries there, so a human merges
+  upstream's changes to it by hand (see `manual` below).
 
 **Updating.** From a clean tree, run
 `factory/bin/update [--ref REF] [--from URL] [--base SHA]`. It fetches `REF`
@@ -77,6 +77,30 @@ that branch before merging it. `--base <sha>` updates an install that predates
 `factory/UPSTREAM`: pass the commit it was copied from. An `upstream_url` key in
 `factory/config.local.json` overrides the default upstream, and `--from`
 overrides both.
+
+`factory/bin/gate` fails any branch that changes `.claude/settings.json` or
+`factory/config.json`, so `update` never writes or deletes them. For each one
+upstream changed, it prints `manual <path>` instead, and leaves the project's
+copy alone. `factory/UPSTREAM` still moves to the new commit, so the next update
+won't show that change again. Apply each `manual` file by hand:
+
+1. Fetch upstream: `git fetch <upstream url> main`.
+2. See upstream's change: `git diff <old UPSTREAM> <new> -- <path>`, where the
+   old SHA is `factory/UPSTREAM` before the update and the new one after it.
+3. Apply that change in a small PR straight to the base branch. For
+   `.claude/settings.json`, merge the project's own allowlist entries with
+   upstream's by hand.
+
+**Automatic updates.** `factory/bin/update --check` only fetches upstream and
+compares it with `factory/UPSTREAM`. It changes no files and makes no branch.
+When upstream is newer, it files one "Update the factory from software-factory"
+issue labelled `factory`, unless one is already open. The issue lists the new
+upstream commits and any `manual` files. `/factory run` runs the check once at
+the start, so the factory picks the issue up and builds it like any job: the
+builder runs `factory/bin/update`, resolves the conflicts and opens a PR. When
+the update has a `manual` file, the approver escalates the PR to you with the
+files to apply. Create an empty `factory/update.off` to turn automatic updates
+off; delete it to turn them back on. Commit it to turn them off for everyone.
 
 **`factory/checks.sh`.** Replace the placeholder with the project's real
 checks: install dependencies if a fresh worktree needs them, then lint,
@@ -280,7 +304,7 @@ limit resets, in the same Claude Code session.
 - **Permissions.** A resumed run happens while nobody is watching, so a
   permission prompt would stall it. `.claude/settings.json` allows the commands
   the factory needs without asking: `git`, `gh issue`, `gh pr` and
-  `gh label`, `factory/bin/job`, `gate`, `route` and `resume-at`, `factory/checks.sh`,
+  `gh label`, `factory/bin/job`, `gate`, `route`, `resume-at` and `update`, `factory/checks.sh`,
   `cat`, `head` and `ls`, and the file and agent tools. Other `gh` commands,
   such as `gh api`, `gh secret` and `gh repo delete`, are not on it. It never
   skips permissions. A command outside the list still prompts and waits for
