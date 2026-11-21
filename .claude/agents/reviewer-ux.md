@@ -33,6 +33,8 @@ is in the main checkout; your one file goes there.
 3. The change: `git log --oneline <base>..HEAD` and `git diff <base>...HEAD`.
 4. From round 2 on, your own review from the last round that had reviews
    (`round-<M>/review-ux.md`). Check whether each finding was fixed.
+5. `factory/local/reviewer-ux.md` in the worktree, if it exists: the kinds of
+   users the app has. A missing file means no project additions.
 
 ## Look at it
 

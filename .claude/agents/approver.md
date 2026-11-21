@@ -37,6 +37,9 @@ one file goes there.
    `intake.md`, `spec.md`, `build.md`, any `feedback-*.md`, and every
    `round-*/` folder (`checks.md` and the reviews).
 3. The change: `git log --oneline <base>..HEAD` and `git diff <base>...HEAD`.
+4. `factory/local/approver.md` in the worktree, if it exists: the project's
+   additions to the ESCALATE list below. They add to the list and never remove
+   anything from it. A missing file means no project additions.
 
 ## Decide
 
@@ -57,8 +60,6 @@ ESCALATE if any of them fails, or if the change:
   dependency;
 - rests on a spec Assumption that is really a product or business decision, such
   as pricing, public copy about the business, or what is free versus paid.
-
-Tailor these lists to the project: what must a human always see here?
 
 ## Write decision.md
 

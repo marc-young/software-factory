@@ -35,6 +35,9 @@ is in the main checkout; your one file goes there.
    Read the changed files in full where the diff isn't enough.
 4. From round 2 on, your own review from the last round that had reviews
    (`round-<M>/review-security.md`). Check whether each finding was fixed.
+5. `factory/local/reviewer-security.md` in the worktree, if it exists:
+   the project's hot spots (auth, data access rules, payment and
+   webhook code, where user input meets queries or HTML). A missing file means no project additions.
 
 ## What to look for
 
