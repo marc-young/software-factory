@@ -19,7 +19,8 @@ Stop and tell the user if any of these fail:
 - `python3 --version` is 3.10 or later. The scripts use only the standard
   library.
 - None of the files in step 1 already exist. If one does, show the user the
-  clash and ask before overwriting.
+  clash and ask before overwriting. For `.claude/settings.json`, merge the
+  `permissions.allow` entries into the existing file instead.
 
 ## 1. Copy
 
@@ -41,7 +42,9 @@ factory/bin/job
 factory/bin/gate
 factory/bin/route
 factory/bin/statusline
+factory/bin/resume
 factory/dashboard.html
+.claude/settings.json
 ```
 
 ```bash
@@ -49,8 +52,11 @@ SRC=https://raw.githubusercontent.com/zazencodes/zazencodes-season-3/main/src/so
 for f in <the paths above>; do
   mkdir -p "$(dirname "$f")" && curl -fsSL "$SRC/$f" -o "$f"
 done
-chmod +x factory/checks.sh factory/bin/job factory/bin/gate factory/bin/route factory/bin/statusline
+chmod +x factory/checks.sh factory/bin/job factory/bin/gate factory/bin/route factory/bin/statusline factory/bin/resume
 ```
+
+If the project already has `.claude/settings.json`, don't overwrite it: add
+the entries of this one's `permissions.allow` list to its `permissions.allow`.
 
 Don't copy `README.md`, `DESIGN.md`, `INSTALL.md`, `LICENSE`, `examples/`, `docs/` or
 `tests/`. They describe the reference, not the user's project.
@@ -117,21 +123,27 @@ Each job works in its own git worktree, a full checkout of the repo at
 read `.gitignore` sees those copies too; exclude `.worktrees/` in its config.
 ```
 
-**`.gitignore`.** Append these three lines:
+**`.gitignore`.** Append these six lines:
 
 ```gitignore
 /factory/jobs/
 /.worktrees/
 /factory/limits.json
+/factory/resume.json
+/factory/resume.log
+/factory/resume.off
 ```
 
 `factory/jobs/` is runtime state (job metadata, specs, reviews, check logs)
 local to the machine running the factory. Each job's worktree is a full
 checkout in `.worktrees/<job-id>`. `factory/limits.json` is the latest limit
-usage that `factory/bin/statusline` saves for the dashboard. None of them
-belongs in the repo. Everything you copied in step 1 does: the skill in `.claude/skills/factory/`, the agents in
-`.claude/agents/` and the rest of `factory/` are part of the project and get
-committed, so ignore only these three paths, never `.claude/` or `factory/`.
+usage that `factory/bin/statusline` saves for the dashboard. The three
+`factory/resume.*` files belong to the automatic restart (step 4): the pending
+timer, its log and the off switch. None of them belongs in the repo.
+Everything you copied in step 1 does: the skill in `.claude/skills/factory/`,
+the agents in `.claude/agents/`, `.claude/settings.json` and the rest of
+`factory/` are part of the project and get committed, so ignore only these six
+paths, never `.claude/` or `factory/`.
 
 **Labels.** Create them on GitHub:
 
@@ -151,7 +163,8 @@ gh label create factory:needs-human --color D93F0B --description "The factory ne
    `description`, `tools`, `model`, and `hooks` on the builder. Claude Code
    ignores unknown keys without a warning, so a typo silently changes behaviour.
 4. `python3 -m json.tool factory/config.json` succeeds.
-5. `git check-ignore factory/jobs/x .worktrees/x factory/limits.json` prints all three paths, and
+5. `git check-ignore factory/jobs/x .worktrees/x factory/limits.json factory/resume.json factory/resume.log factory/resume.off`
+   prints all six paths, and
    `git status --porcelain --untracked-files=all` lists every file from step 1
    (the skill, the agents and `factory/`) as committable.
 
@@ -171,8 +184,9 @@ Then tell the user, in a few lines:
   the factory what to change with `/factory <anything>`.
 - To start carefully, set `concurrency` to 1 in `factory/config.json` and read
   every PR until they trust it.
-- Optionally, the dashboard can show their 5-hour and weekly limit usage. Tell
-  them how to set it up; don't edit their Claude Code settings yourself. They
+- The status line shows their 5-hour and weekly limit usage on the dashboard,
+  and it is required for the automatic restart below. Tell them how to set it
+  up; don't edit their Claude Code settings yourself. They
   add this to `~/.claude/settings.json` or the project's
   `.claude/settings.local.json`, with the project's absolute path (on Windows
   the command is `python` instead of `python3`):
@@ -183,3 +197,45 @@ Then tell the user, in a few lines:
 
   This replaces any status line they already have. The figures are only as
   fresh as their last active Claude Code session.
+- What the automatic restart does, from the section below.
+
+### Automatic restart after a limit
+
+When a run stops at a usage limit, the factory restarts itself once after the
+limit resets. This needs the status line above.
+
+- **What arms it.** Each time Claude Code runs the status line, it checks the
+  limits. When the 5-hour or weekly window is at 100% and a job in
+  `factory/jobs/` is still in a running stage (not waiting on a human, merged
+  or rejected), it starts one detached timer for that window's reset time plus
+  5 minutes. When both windows are full, it waits for the later reset.
+- **When it fires.** At that time the timer checks again. If no job is still
+  running, or the feature is off, it logs why and stops. Otherwise it runs
+  `claude -p "/factory run"` in the project root, with no window.
+- **Once only.** Each timer restarts the factory once. If the restarted run
+  hits a limit again, nothing restarts it a second time.
+- **Permissions.** The unattended run can't prompt, so it uses only the
+  allowlist in `.claude/settings.json`: `git`, `gh issue`, `gh pr` and
+  `gh label`, `factory/bin/job`, `gate` and `route`, `factory/checks.sh`,
+  `cat`, `head` and `ls`, and the file and agent tools. Other `gh` commands,
+  such as `gh api`, `gh secret` and `gh repo delete`, are not on it. It never
+  skips permissions. A command outside the list fails in the unattended run
+  instead of prompting. If the project's jobs need a dev server or
+  `agent-browser`, add those commands to the allowlist yourself.
+- **The allowlist applies to every session.** `.claude/settings.json` is a
+  project settings file, so every Claude Code session in this repo, including
+  the ones you start yourself, runs these commands and tools without asking.
+  The allowlist is not a sandbox: an allowed command such as `git`, or code
+  written to a file that `factory/checks.sh` runs, can still do anything you
+  can.
+- **Log.** The timer and the run write to `factory/resume.log`.
+- **Pending timer.** `factory/resume.json` shows when the timer fires
+  (`fires_at`, UTC) and its process id (`pid`). Only one timer is pending at a
+  time.
+- **Cancel it.** Stop the process with `kill <pid>` on macOS/Linux or
+  `taskkill /PID <pid> /F` on Windows, then delete `factory/resume.json`.
+- **Turn it off.** Create an empty `factory/resume.off`. Delete it to turn the
+  restart back on. The status line checks it before arming, and the timer
+  checks it again when it fires.
+- **Warning.** After the restart, don't type in the old interactive window
+  that hit the limit. That can start a second orchestrator on the same jobs.
