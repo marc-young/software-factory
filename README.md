@@ -102,6 +102,7 @@ factory/
   bin/gate                    runs checks.sh in a job's worktree → round-N/checks.md
   bin/route                   risk + surfaces → the job's reviewers and models
   bin/statusline              Claude Code status line; saves limit usage → limits.json
+  bin/resume-at               limits.json → when to resume after a limit (cron time)
   dashboard.html              the board
 examples/jobs/                finished jobs from a real run
 INSTALL.md                    instructions for the installing agent

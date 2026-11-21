@@ -48,6 +48,7 @@ through the scripts. `factory/jobs/` is gitignored runtime state.
 <repo>/factory/bin/job                         the only writer of job.json
 <repo>/factory/bin/gate                        runs checks.sh in a worktree → round-N/checks.md
 <repo>/factory/bin/route                       risk + surfaces → the job's agents
+<repo>/factory/bin/resume-at                   limits.json → the cron time to resume at after a limit
 <repo>/factory/jobs/<job-id>/job.json          the job's state; the dashboard reads it
 <repo>/factory/jobs/<job-id>/issue.md          the issue, quoted as data
 <repo>/factory/jobs/<job-id>/intake.md         intake's decision, scope, risk, surfaces
@@ -89,6 +90,10 @@ builder gets `5100 + 10n`, `reviewer-ux` `5101 + 10n` and `reviewer-ui`
 Name the builder `builder-<id>`. Resume it with `SendMessage` to that name
 when this session spawned it; otherwise spawn a new `builder` with that name.
 Start every message to it with `<header>` too.
+
+An agent that ends with a usage-limit error instead of its one-line reply has
+not failed. Don't `advance` its job: run the job's current step again, as under
+**Resuming**.
 
 ## Advancing a job
 
@@ -186,6 +191,22 @@ gate; `review` spawns only the reviewers whose `review-<r>.md` is missing in
 the current round; `approve` respawns the approver; `merging` runs
 `factory/bin/job merge <id>`. A `needs-info` job the author has answered shows
 as `resume`: run `factory/bin/job advance <id> intake` and go to **intake**.
+
+**Restart after a limit.** When `/factory run` starts, and each time you
+advance a job, run `factory/bin/resume-at` unless `factory/resume.off` exists.
+It prints one line: the cron, the local time and the reason, separated by
+tabs. Keep exactly one scheduled task with prompt `/factory run`,
+`recurring: false`, at that cron. Check `CronList`: if a `/factory run` task is
+already booked at that cron, leave it. Otherwise `CronDelete` every
+`/factory run` task and `CronCreate` the new one.
+
+- When nothing is queued or running (step 4), `CronDelete` it.
+- When `factory/resume.off` exists, book nothing and `CronDelete` any
+  `/factory run` task.
+- When the task fires while jobs are running normally, it is an ordinary
+  `/factory run`: start only what isn't already running, then book again.
+- The booking lives only in this session. If the session is closed, nothing
+  restarts.
 
 ## /factory run <n>
 

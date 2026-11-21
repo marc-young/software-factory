@@ -23,8 +23,8 @@ skim a job on the dashboard and read the detail only where it matters.
 | Agents | `.claude/agents/*.md` | One file per role. Each reads files, writes exactly one file, and replies with one line. |
 | State | `factory/jobs/<job-id>/` | `job.json` plus every agent's file. Gitignored, local to the machine running the factory. |
 | Spine | `factory/bin/job`, `gate`, `route` | Deterministic. `job` is the only writer of `job.json` and refuses illegal moves. |
-| Status line | `factory/bin/statusline` | Saves the 5-hour and weekly limit usage for the dashboard. When a limit is hit while jobs are unfinished, it arms a one-off restart for after the reset. |
-| Restart timer | `factory/bin/resume` | Started detached by the status line. At the reset time it checks again and runs `claude -p "/factory run"` once. |
+| Status line | `factory/bin/statusline` | Saves the 5-hour and weekly limit usage to `limits.json`, for the dashboard and `resume-at`. |
+| Resume time | `factory/bin/resume-at` | Reads `limits.json` and prints when to resume. The orchestrator books a one-shot `/factory run` in its own session at that time. |
 | Checks | `factory/checks.sh` | The repo's test, lint, typecheck and build commands. The only repo-specific script. |
 | Exit | the PR | Every job ends as a PR that closes its issue. Merging it is the approval. |
 
@@ -51,8 +51,9 @@ The legal moves are in `TRANSITIONS` at the top of `factory/bin/job`.
 **Issues are the queue; you trigger the run.** `/factory run` drains every open
 `factory` issue. Nothing runs in GitHub Actions or on a schedule: the factory
 runs on your machine, on your Claude plan, when you start it. The one exception
-is the one-off restart after a limit reset, which the status line starts on your
-machine when a run stops at a limit with jobs unfinished. An issue can't
+is the restart after a limit reset: while jobs are unfinished, the orchestrator
+keeps one one-shot `/factory run` booked in its own session for just after the
+next reset, and it fires only while that session is open. An issue can't
 start a Claude Code session by itself, and keeping it local means your
 worktrees, dev servers and dashboard are right there.
 
@@ -139,8 +140,8 @@ break this.
   through `gh pr merge`. The factory never deploys.
 - One PR per issue; at most `max_rounds` build rounds per job before a human
   is asked.
-- The unattended restart after a limit uses only the `.claude/settings.json`
-  allowlist and never skips permissions.
+- The restart after a limit happens in the orchestrator's own session, with
+  its permissions. There is no second, headless session.
 
 ## What changed from v1
 
