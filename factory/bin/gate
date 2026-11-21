@@ -14,10 +14,17 @@ branch modifies or deletes a file matching config.json `protected_paths`
 
 import fnmatch
 import json
+import os
+import shutil
 import subprocess
 import sys
 import time
 from pathlib import Path
+
+# Windows: run in UTF-8 mode, as factory/bin/job does.
+if os.name == "nt" and not sys.flags.utf8_mode:
+    os.environ["PYTHONUTF8"] = "1"
+    sys.exit(subprocess.run([sys.executable, *sys.argv]).returncode)
 
 REPO = Path(__file__).resolve().parents[2]
 FACTORY = REPO / "factory"
@@ -54,7 +61,10 @@ def protected_changes(worktree):
 
 def run_checks(worktree):
     start = time.monotonic()
-    res = subprocess.run(["bash", str(CHECKS)], cwd=worktree, capture_output=True, text=True)
+    # Resolve bash from PATH (Git Bash): Windows' own search tries System32 first, where WSL's bash lives.
+    # errors="replace": dotnet's console output isn't always valid UTF-8.
+    res = subprocess.run([shutil.which("bash") or "bash", str(CHECKS)], cwd=worktree,
+                         capture_output=True, text=True, errors="replace")
     return res.returncode, res.stdout + res.stderr, int(time.monotonic() - start)
 
 
