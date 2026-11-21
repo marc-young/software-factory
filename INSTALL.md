@@ -143,17 +143,17 @@ the agents in `.claude/agents/`, `.claude/settings.json` and the rest of
 `factory/` are part of the project and get committed, so ignore only these four
 paths, never `.claude/` or `factory/`.
 
-Then run `git check-ignore factory/bin/job`. If it prints nothing, you're done:
+Then run `git check-ignore --no-index factory/bin/job`. If it prints nothing, you're done:
 add nothing more. If it prints the path, an existing rule in the project (for
 example `bin/` or Visual Studio's `[Bb]in/`) hides the factory scripts. Add
-these two lines below the six factory lines:
+these two lines below the four factory lines:
 
 ```gitignore
 # keep the factory scripts: an earlier rule ignores bin/
 !/factory/bin/
 ```
 
-This negation is the one exception to "only these six paths": it un-ignores
+This negation is the one exception to "only these four paths": it un-ignores
 `factory/bin/` rather than ignoring anything. Run the check again; it must
 print nothing.
 
@@ -175,8 +175,8 @@ gh label create factory:needs-human --color D93F0B --description "The factory ne
    `description`, `tools`, `model`, and `hooks` on the builder. Claude Code
    ignores unknown keys without a warning, so a typo silently changes behaviour.
 4. `python3 -m json.tool factory/config.json` succeeds.
-5. `git check-ignore factory/jobs/x .worktrees/x factory/limits.json factory/resume.json factory/resume.log factory/resume.off`
-   prints all six paths, `git check-ignore factory/bin/job` prints nothing, and
+5. `git check-ignore factory/jobs/x .worktrees/x factory/limits.json factory/resume.off`
+   prints all four paths, `git check-ignore --no-index factory/bin/job` prints nothing, and
    `git status --porcelain --untracked-files=all` lists every file from step 1
    (the skill, the agents and `factory/`) as committable.
 
@@ -238,7 +238,7 @@ limit resets, in the same Claude Code session.
 - **Permissions.** A resumed run happens while nobody is watching, so a
   permission prompt would stall it. `.claude/settings.json` allows the commands
   the factory needs without asking: `git`, `gh issue`, `gh pr` and
-  `gh label`, `factory/bin/job`, `gate` and `route`, `factory/checks.sh`,
+  `gh label`, `factory/bin/job`, `gate`, `route` and `resume-at`, `factory/checks.sh`,
   `cat`, `head` and `ls`, and the file and agent tools. Other `gh` commands,
   such as `gh api`, `gh secret` and `gh repo delete`, are not on it. It never
   skips permissions. A command outside the list still prompts and waits for
