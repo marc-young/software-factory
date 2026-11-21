@@ -32,6 +32,12 @@ class FactoryTreeTest(unittest.TestCase):
     def config(self):
         return json.loads((self.factory / "config.json").read_text(encoding="utf-8"))
 
+    def write_local_config(self, text):
+        """Write <tmp>/factory/config.local.json. `text` is a dict (dumped as JSON) or raw text."""
+        if not isinstance(text, str):
+            text = json.dumps(text)
+        (self.factory / "config.local.json").write_text(text, encoding="utf-8")
+
     def make_job(self, job_id, intake=None, stage="intake", round=0):
         """A fresh job, as `job create` writes it, with an optional intake.md, stage and round."""
         d = self.jobs / job_id

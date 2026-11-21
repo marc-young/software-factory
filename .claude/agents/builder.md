@@ -46,6 +46,8 @@ other jobs.
    after the job escalated. Read `decision.md` and every round folder too, so
    you know the history. The feedback comes before the reviews and the spec
    where they disagree.
+6. `factory/local/builder.md` in the worktree, if it exists: the project's
+   conventions for building. A missing file means no project additions.
 
 ## Build
 
@@ -60,8 +62,12 @@ other jobs.
   conflicts.
 - Make the simplest change that fully meets the spec. No fallbacks, hidden
   defaults or extras the spec doesn't ask for.
-- Never modify or delete an existing file that matches `protected_paths` in
-  `factory/config.json`; the gate fails the branch if you do. If the spec
+- Never modify or delete a protected file: one that matches `protected_paths`
+  (`factory/config.json` merged with `factory/config.local.json`) or is one of
+  the factory's own files (`.claude/settings.json`, `factory/checks.sh`,
+  `factory/config.json`, `factory/config.local.json`, `factory/local/*`). Never
+  add one of the factory's own files either. The gate fails the branch if you
+  do. If the spec
   can't be met without changing a protected file, write a BLOCKED build.md
   that says which file and why.
 

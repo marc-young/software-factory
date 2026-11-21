@@ -35,6 +35,9 @@ is in the main checkout; your one file goes there.
    global stylesheets, and the neighbouring components.
 5. From round 2 on, your own review from the last round that had reviews
    (`round-<M>/review-ui.md`). Check whether each finding was fixed.
+6. `factory/local/reviewer-ui.md` in the worktree, if it exists: where the
+   project's design tokens, theme and shared components live. A missing file
+   means no project additions.
 
 ## Look at it
 

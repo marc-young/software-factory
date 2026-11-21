@@ -35,6 +35,8 @@ in the main checkout; your one file goes there.
    before touching the area this feature lives in.
 4. The code the feature touches. Find the real files and components; don't
    guess at names.
+5. `factory/local/spec-writer.md` in the worktree, if it exists: the project's
+   conventions for writing specs. A missing file means no project additions.
 
 ## Write spec.md
 
@@ -84,7 +86,11 @@ The approver escalates to a human when one of these is a product decision.
 - `factory/checks.sh` runs the repo's tests, lint and build on every round, so
   don't restate it as a criterion. Ask for new tests where the repo has a test
   runner and the behaviour can be tested.
-- Never require a change to a file matching `protected_paths` in
-  `factory/config.json`: the gate fails any branch that modifies one.
+- Never require a change to a protected file: one that matches
+  `protected_paths` (`factory/config.json` merged with
+  `factory/config.local.json`) or is one of the factory's own files
+  (`.claude/settings.json`, `factory/checks.sh`, `factory/config.json`,
+  `factory/config.local.json`, `factory/local/*`), or require adding one of
+  the factory's own files. The gate fails any branch that does.
 
 When you're done, reply with one line: `SPEC: <short title>`.
