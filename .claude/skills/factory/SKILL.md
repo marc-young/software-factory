@@ -87,9 +87,23 @@ Agents that open pages get ports. With `n` the job number (`004` → 4), the
 builder gets `5100 + 10n`, `reviewer-ux` `5101 + 10n` and `reviewer-ui`
 `5102 + 10n` (`ports` in `config.json`).
 
-Name the builder `builder-<id>`. Resume it with `SendMessage` to that name
-when this session spawned it; otherwise spawn a new `builder` with that name.
-Start every message to it with `<header>` too.
+To resume an agent with `SendMessage`, address it by the name you gave it when
+you spawned it, if the Agent tool takes a name; otherwise by the agent id in
+the Agent tool's spawn result. Note that id when you spawn an agent you may
+need to resume: the builder, and every agent the missing-file rule covers. If
+`SendMessage` is a deferred tool, load it with ToolSearch before its first use.
+When you have neither a name nor an id (another session spawned the agent, or
+the session restarted), spawn a new agent of the same type with the same
+`<header>` and its step's prompt, and tell it that it is resuming and what it
+must finish. For the missing-file rule, this new agent counts as the one
+resume: if its file is still missing when it returns, stop this job and tell
+the user.
+
+When the Agent tool takes a name, name the builder `builder-<id>` and resume it
+by that name; otherwise resume it by its agent id. When this session can't
+address it, spawn a new `builder` told it is resuming (it reads `build.md` and
+`git log` to see how far the last one got). Start every message to it with
+`<header>` too.
 
 An agent that ends with a usage-limit error instead of its one-line reply has
 not failed. Don't `advance` its job: run the job's current step again, as under
@@ -97,7 +111,9 @@ not failed. Don't `advance` its job: run the job's current step again, as under
 
 An agent that returns without its file (`intake.md`, `spec.md`, `build.md`,
 `decision.md` or `round-<N>/review-<r>.md`) has given no result, even if its
-reply has a verdict. Resume that agent once with `SendMessage`:
+reply has a verdict. Resume that agent once with `SendMessage`, by name or
+agent id (or spawn a new one told it is resuming when you have neither, as
+above):
 `<header> Your file <path> is missing. It is required: write it, then reply.`
 If the file is still missing when it returns, stop this job and tell the user
 which agent and which file. Never write the file for the agent. A usage-limit
@@ -122,7 +138,7 @@ decision (if `intake.md` is missing, apply the missing-file rule):
 `factory/bin/job advance <id> build` and go to **build**. If it refuses because
 `spec.md` doesn't exist, apply the missing-file rule to `spec-writer`.
 
-**build.** Spawn or resume `builder-<id>` with
+**build.** Spawn or resume the builder with
 `<header> Build round <N>. Port: <port>.` plus what this round is for: the
 gate's `round-<N-1>/checks.md`, the reviews in `round-<N-1>/`, or
 `feedback-<k>.md`. When it returns, read `build.md`'s first line:
