@@ -177,6 +177,9 @@ A job is finished for this run when it reaches `merged`, `rejected`,
 
 A person can merge a job's PR by hand at any stage. `factory/bin/job queue`
 then moves the job to `merged`; stop any agents still running for it.
+`job queue` may also print `job: warning: couldn't remove worktree ...` on
+stderr. Relay it to the user and carry on: the job has already reached its
+stage, and later `queue` runs retry the cleanup.
 
 ## /factory run
 

@@ -1,6 +1,8 @@
 """Smoke tests for factory/bin/job's offline commands."""
 
+import json
 import unittest
+from pathlib import Path
 
 from tests.factory_tree import FactoryTreeTest, intake_md
 
@@ -85,6 +87,71 @@ class JobTest(FactoryTreeTest):
         self.assertIn("names no round", res.stderr)
         self.assertIn("round 2", res.stderr)
         self.assertEqual(self.read_job("001-fixture")["stage"], "build")
+
+
+class QueueWorktreeCleanupTest(FactoryTreeTest):
+    """`job queue` moves a job with a merged PR to merged, then cleans up its worktree best-effort."""
+
+    def setUp(self):
+        super().setUp()
+        self.init_repo()
+        self.make_merged_pr_job("001-fixture")
+        self.worktree = Path(self.read_job("001-fixture")["worktree"])
+
+    def make_merged_pr_job(self, job_id):
+        self.make_job(job_id, stage="review")
+        job = self.read_job(job_id)
+        job["pr"] = 5
+        (self.jobs / job_id / "job.json").write_text(json.dumps(job, indent=2) + "\n", encoding="utf-8")
+
+    def warnings(self, res):
+        return [line for line in res.stderr.splitlines() if "warning" in line]
+
+    def test_unremovable_worktree_doesnt_block_merged_and_is_retried(self):
+        self.worktree.mkdir(parents=True)
+        (self.worktree / "held.txt").write_text("x", encoding="utf-8")
+        self.make_job("002-fixture", stage="build")
+        self.fake_gh([{"number": 2, "title": "Two"}, {"number": 3, "title": "Three"}])
+
+        res = self.run_bin("job", "queue")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        job = self.read_job("001-fixture")
+        self.assertEqual(job["stage"], "merged")
+        self.assertIsNotNone(job["ended"])
+        issues = [line.split("\t")[1] for line in res.stdout.splitlines()]
+        self.assertIn("2", issues, res.stdout)
+        self.assertIn("3", issues, res.stdout)
+        warnings = self.warnings(res)
+        self.assertEqual(len(warnings), 1, res.stderr)
+        self.assertIn(job["worktree"], warnings[0])
+        self.assertTrue((self.worktree / "held.txt").exists())
+
+        (self.worktree / "held.txt").unlink()
+        res = self.run_bin("job", "queue")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual(self.warnings(res), [], res.stderr)
+        self.assertFalse(self.worktree.exists())
+
+    def test_half_removed_worktree_is_deleted_quietly(self):
+        self.worktree.mkdir(parents=True)
+        self.fake_gh([])
+        res = self.run_bin("job", "queue")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual(self.read_job("001-fixture")["stage"], "merged")
+        self.assertNotIn("is not a working tree", res.stderr)
+        self.assertEqual(self.warnings(res), [], res.stderr)
+        self.assertFalse(self.worktree.exists())
+
+    def test_registered_worktree_and_branch_are_removed(self):
+        self.git("worktree", "add", "-q", "-b", "factory/001-fixture", str(self.worktree))
+        self.fake_gh([])
+        res = self.run_bin("job", "queue")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual(self.read_job("001-fixture")["stage"], "merged")
+        self.assertFalse(self.worktree.exists())
+        listed = self.git("worktree", "list", "--porcelain").stdout
+        self.assertNotIn("001-fixture", listed)
+        self.assertEqual(self.git("branch", "--list", "factory/001-fixture").stdout, "")
 
 
 if __name__ == "__main__":
