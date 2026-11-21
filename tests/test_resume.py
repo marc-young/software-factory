@@ -167,7 +167,10 @@ class ResumeTest(FactoryTreeTest):
     def test_settings_allowlist(self):
         path = Path(__file__).resolve().parents[1] / ".claude" / "settings.json"
         settings = json.loads(path.read_text(encoding="utf-8"))
-        self.assertIsInstance(settings["permissions"]["allow"], list)
+        allow = settings["permissions"]["allow"]
+        self.assertIsInstance(allow, list)
+        gh = sorted(rule for rule in allow if rule.startswith("Bash(gh"))
+        self.assertEqual(gh, ["Bash(gh issue:*)", "Bash(gh label:*)", "Bash(gh pr:*)"])
         text = path.read_text(encoding="utf-8")
         for bad in ("bypassPermissions", "dangerously", "defaultMode", '"Bash"', "Bash(*)", "statusLine"):
             self.assertNotIn(bad, text)

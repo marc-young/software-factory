@@ -2,7 +2,9 @@
   "permissions": {
     "allow": [
       "Bash(git:*)",
-      "Bash(gh:*)",
+      "Bash(gh issue:*)",
+      "Bash(gh pr:*)",
+      "Bash(gh label:*)",
       "Bash(factory/bin/job:*)",
       "Bash(factory/bin/gate:*)",
       "Bash(factory/bin/route:*)",
