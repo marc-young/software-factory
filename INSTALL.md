@@ -215,12 +215,19 @@ limit resets. This needs the status line above.
 - **Once only.** Each timer restarts the factory once. If the restarted run
   hits a limit again, nothing restarts it a second time.
 - **Permissions.** The unattended run can't prompt, so it uses only the
-  allowlist in `.claude/settings.json`: `git`, `gh`, `factory/bin/job`,
-  `gate` and `route`, `factory/checks.sh`, `cat`, `head` and `ls`, and the
-  file and agent tools. It never skips permissions. A command outside the list
-  fails in the unattended run instead of prompting. If the project's jobs need
-  a dev server or `agent-browser`, add those commands to the allowlist
-  yourself.
+  allowlist in `.claude/settings.json`: `git`, `gh issue`, `gh pr` and
+  `gh label`, `factory/bin/job`, `gate` and `route`, `factory/checks.sh`,
+  `cat`, `head` and `ls`, and the file and agent tools. Other `gh` commands,
+  such as `gh api`, `gh secret` and `gh repo delete`, are not on it. It never
+  skips permissions. A command outside the list fails in the unattended run
+  instead of prompting. If the project's jobs need a dev server or
+  `agent-browser`, add those commands to the allowlist yourself.
+- **The allowlist applies to every session.** `.claude/settings.json` is a
+  project settings file, so every Claude Code session in this repo, including
+  the ones you start yourself, runs these commands and tools without asking.
+  The allowlist is not a sandbox: an allowed command such as `git`, or code
+  written to a file that `factory/checks.sh` runs, can still do anything you
+  can.
 - **Log.** The timer and the run write to `factory/resume.log`.
 - **Pending timer.** `factory/resume.json` shows when the timer fires
   (`fires_at`, UTC) and its process id (`pid`). Only one timer is pending at a
