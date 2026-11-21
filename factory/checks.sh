@@ -63,4 +63,12 @@ for path, allowed in files:
 sys.exit(bad)
 EOF
 
+echo "== tests"
+# Any unittest files under tests/ (test_*.py). Bytecode off: nothing written to the worktree.
+if [ -d tests ]; then
+  PYTHONDONTWRITEBYTECODE=1 "$PY" -m unittest discover -s tests -t .
+else
+  echo "no tests/ folder, skipped"
+fi
+
 echo "All checks passed."
