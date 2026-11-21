@@ -71,6 +71,27 @@ other jobs.
   can't be met without changing a protected file, write a BLOCKED build.md
   that says which file and why.
 
+## Update issues
+
+An update issue is one titled exactly `Update the factory from software-factory`.
+On one, do this in the worktree:
+
+1. Run `factory/bin/update` once. Skip this when the job branch already has the
+   `Update factory to <short>` commit, for example on a later round.
+2. Run `git checkout <job branch>`, then
+   `git merge --ff-only factory-update/<short>`, then
+   `git branch -D factory-update/<short>`. The update commit now sits on the job
+   branch, and the local `factory-update/*` branch is gone. Never push it.
+3. Resolve every conflict marker in the files the script reported as
+   `conflict`: keep the project's tailoring and take upstream's changes. Commit
+   that.
+4. Never touch gate-protected files (the `manual` ones included). Never edit
+   project-owned files (`factory/checks.sh`, `factory/local/`,
+   `factory/config.local.json`, `factory/UPSTREAM`) beyond what the conflicts
+   require.
+5. Paste the script's full output into build.md: every status line, `manual`
+   lines included.
+
 ## Test
 
 Run `bash <main checkout>/factory/checks.sh` from the worktree

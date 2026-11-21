@@ -25,7 +25,7 @@ skim a job on the dashboard and read the detail only where it matters.
 | Spine | `factory/bin/job`, `gate`, `route` | Deterministic. `job` is the only writer of `job.json` and refuses illegal moves. |
 | Status line | `factory/bin/statusline` | Saves the 5-hour and weekly limit usage to `limits.json`, for the dashboard and `resume-at`. |
 | Resume time | `factory/bin/resume-at` | Reads `limits.json` and prints when to resume. The orchestrator books a one-shot `/factory run` in its own session at that time. |
-| Update | `factory/bin/update` | Merges a new software-factory version into the project on a `factory-update/<short-sha>` branch, using the files in `factory/manifest.txt` and the base commit in `factory/UPSTREAM`. |
+| Update | `factory/bin/update` | Merges a new software-factory version into the project on a `factory-update/<short-sha>` branch, using the files in `factory/manifest.txt` and the base commit in `factory/UPSTREAM`. Gate-protected files it prints as `manual` and leaves alone. `--check` files an update issue when upstream is newer. |
 | Checks | `factory/checks.sh` | The repo's test, lint, typecheck and build commands. The only repo-specific script. |
 | Exit | the PR | Every job ends as a PR that closes its issue. Merging it is the approval. |
 
@@ -117,6 +117,17 @@ tell the factory what to change with `/factory <anything>`: your words go to
 the builder as `feedback-<k>.md` and the job runs another round. To drop a
 job that waits on you or on its author, tell the factory to reject it: the
 reason goes on the issue, its PR closes, and the job moves to Done.
+
+**The factory files and builds its own update, except what the gate guards.**
+`/factory run` runs `factory/bin/update --check` once at the start, unless
+`factory/update.off` exists. When upstream is newer, it files an update issue
+labelled `factory`, and the factory builds it like any other job: the builder
+runs `factory/bin/update` and resolves its conflicts. The gate fails any branch
+that changes `.claude/settings.json` or `factory/config.json`, and an update
+can't be an exception without giving branches a way around the gate. So
+`update` never writes them: each one upstream changed prints `manual <path>`,
+and a human applies it in a direct PR to the base branch. The approver
+escalates any update that lists a `manual` file, naming the files to apply.
 
 **State is files, so runs resume.** Every fact the orchestrator needs is in
 `factory/jobs/`. If the session dies or compacts, a fresh `/factory run` reads

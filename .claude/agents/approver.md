@@ -61,6 +61,15 @@ ESCALATE if any of them fails, or if the change:
 - rests on a spec Assumption that is really a product or business decision, such
   as pricing, public copy about the business, or what is free versus paid.
 
+## Update issues
+
+An update issue is one titled exactly `Update the factory from software-factory`.
+On one, ESCALATE when the `factory/bin/update` output in build.md, or the issue
+body, lists any `manual` file. In `## For the human`, name each file and say to
+apply upstream's change to it in a direct PR to the base branch. Otherwise
+decide as usual; that includes checking that the diff holds only the script's
+changes plus conflict resolutions.
+
 ## Write decision.md
 
 ```markdown
