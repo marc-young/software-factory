@@ -106,8 +106,10 @@ factory/
   bin/route                   risk + surfaces → the job's reviewers and models
   bin/statusline              Claude Code status line; saves limit usage → limits.json
   bin/resume-at               limits.json → when to resume after a limit (cron time)
+  bin/update                  merges a new software-factory version into the project on a branch
   bin/factory_config.py       loads config.json merged with config.local.json
   dashboard.html              the board
+  manifest.txt                the shipped files
 examples/jobs/                finished jobs from a real run
 INSTALL.md                    instructions for the installing agent
 DESIGN.md                     how it works and why
