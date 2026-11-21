@@ -15,7 +15,7 @@ Stop and tell the user if any of these fail:
   who can push to it and manage its labels.
 - Its default branch (`gh repo view --json defaultBranchRef`) exists on
   `origin`.
-- `claude --version` is 2.1.257 or later (the intake agent runs on Fable).
+- `claude --version` is 2.1.257 or later.
 - `python3 --version` is 3.10 or later. The scripts use only the standard
   library.
 - None of the files in step 1 already exist. If one does, show the user the
@@ -169,8 +169,6 @@ Then tell the user, in a few lines:
 - Every job ends as a PR. The approver merges what it approves; the rest wait
   labeled `factory:needs-human`. Approve one by merging it on GitHub, or tell
   the factory what to change with `/factory <anything>`.
-- Intake runs on Fable, once per issue. Depending on their plan, Fable can
-  bill to usage credits rather than the plan's included usage.
 - To start carefully, set `concurrency` to 1 in `factory/config.json` and read
   every PR until they trust it.
 - Optionally, the dashboard can show their 5-hour and weekly limit usage. Tell

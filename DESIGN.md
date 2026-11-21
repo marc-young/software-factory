@@ -30,7 +30,7 @@ skim a job on the dashboard and read the detail only where it matters.
 ## Pipeline
 
 ```
-intake (fable)     → ACCEPT (scope possibly changed) | NEEDS-INFO | REJECT, posted as an issue comment
+intake (opus)      → ACCEPT (scope possibly changed) | NEEDS-INFO | REJECT, posted as an issue comment
 route (script)     → reviewers + models from risk/surfaces via config.json
 worktree           → factory/<job-id> from origin/main
 spec-writer (opus) → spec.md
@@ -60,11 +60,11 @@ agents reply with one line and the scripts print one line; the detail lives in
 files the next agent reads. Claude Code allows 20 concurrent subagents per
 session by default, which covers three jobs with four reviewers each.
 
-**Fable at the door, once.** Intake is the only Fable call per job. It decides
-whether the issue is worth building, rewrites the scope when the issue is too
-big or vague, and asks the author when only they can answer. Its decision goes
-on the issue as a comment; the issue body stays as written. Questions go to
-the author before a spec exists, so the spec writer never stalls on one.
+**One decision at the door.** Intake decides whether the issue is worth
+building, rewrites the scope when the issue is too big or vague, and asks the
+author when only they can answer. Its decision goes on the issue as a comment;
+the issue body stays as written. Questions go to the author before a spec
+exists, so the spec writer never stalls on one.
 
 **Risk routes the work, a script does the routing.** Intake rates risk (`low`,
 `medium`, `high`) and surfaces (`ui`, `security`). `factory/bin/route` looks
