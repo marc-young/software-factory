@@ -126,6 +126,27 @@ class LoadTest(FactoryTreeTest):
         self.assertIn("- A factory/config.local.json", checks)
         self.assertNotIn("app.py", checks.split("## checks.sh")[0])
 
+    def test_gate_fails_branch_that_adds_factory_local_itself(self):
+        # Git records a symlink at factory/local as the single path factory/local, like this plain file.
+        commit = ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "commit", "-q", "-m"]
+        self.init_repo()
+        self.git("update-ref", "refs/remotes/origin/main", "HEAD")
+        (self.factory / "local").write_text("docs/x\n", encoding="utf-8")
+        self.git("add", "factory/local")
+        self.git(*commit, "add factory/local")
+        self.make_job("001-fixture", stage="gate", round=1)
+        job_json = self.jobs / "001-fixture" / "job.json"
+        job = json.loads(job_json.read_text(encoding="utf-8"))
+        job["worktree"] = str(self.factory.parent)
+        job_json.write_text(json.dumps(job), encoding="utf-8")
+        (self.jobs / "001-fixture" / "round-1").mkdir()
+
+        res = self.run_bin("gate", "001-fixture")
+        self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+        checks = (self.jobs / "001-fixture" / "round-1" / "checks.md").read_text(encoding="utf-8")
+        self.assertTrue(checks.startswith("GATE: FAIL"), checks)
+        self.assertIn("- A factory/local\n", checks)
+
 
 if __name__ == "__main__":
     unittest.main()
