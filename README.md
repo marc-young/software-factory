@@ -119,8 +119,9 @@ cd factory && python3 -m http.server
 Open <http://localhost:8000/dashboard.html>. Each job is a card with its issue
 and PR, a row of gate and review chips per round, its risk, cost and
 time. Click a card to read every file the job wrote; each one opens with a
-short summary of what happened in that step. To see the example
-jobs, copy `examples/jobs/` to `factory/jobs/` first.
+short summary of what happened in that step. The header shows the GitHub
+repo, read from the jobs' issue URLs. To see the example jobs, copy
+`examples/jobs/` to `factory/jobs/` first.
 
 Cost is the API-equivalent price of each job's agents, read from Claude Code's
 transcripts. On a subscription plan it shows where the spend goes, not what
