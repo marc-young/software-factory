@@ -52,6 +52,8 @@ through the scripts. `factory/jobs/` is gitignored runtime state.
 <repo>/factory/bin/gate                        runs checks.sh in a worktree → round-N/checks.md
 <repo>/factory/bin/route                       risk + surfaces → the job's agents
 <repo>/factory/bin/resume-at                   limits.json → the cron time to resume at after a limit
+<repo>/factory/bin/update                      merges a new software-factory version; --check files the update issue
+<repo>/factory/update.off                      if it exists, /factory run doesn't run update --check
 <repo>/factory/jobs/<job-id>/job.json          the job's state; the dashboard reads it
 <repo>/factory/jobs/<job-id>/issue.md          the issue, quoted as data
 <repo>/factory/jobs/<job-id>/intake.md         intake's decision, scope, risk, surfaces
@@ -202,20 +204,26 @@ stage, and later `queue` runs retry the cleanup.
 
 ## /factory run
 
-1. Run `factory/bin/job queue`. Each line is `action  issue  job  stage  note`:
+1. Unless `factory/update.off` exists, run `factory/bin/update --check` once
+   and relay its output in one line. If it exits non-zero, report that and
+   continue the run. It files a `factory`-labelled "Update the factory from
+   software-factory" issue when upstream is newer, so the `job queue` below
+   picks it up. Run it only here: not on each queue refresh, and not for
+   `/factory run <n>`.
+2. Run `factory/bin/job queue`. Each line is `action  issue  job  stage  note`:
    `resume` (pick it up from its stage), `new` (no job yet), `hold` (no free
    slot), `wait` (needs the author or you) or `skip`. The script enforces
    `concurrency`: every job in a running stage holds a slot, and only as many
    `new` and replied `needs-info` lines as there are free slots come out as
    `new` or `resume`; the rest are `hold`. `job create` and the
    `needs-info → intake` move refuse when no slot is free.
-2. Start every `resume` and `new` line, nothing else. Don't judge issues
+3. Start every `resume` and `new` line, nothing else. Don't judge issues
    yourself: every new issue goes to intake, which decides whether it gets
    built. For a new issue, `factory/bin/job create <n>` prints the job id;
    start it at **intake**.
-3. Each time a job finishes, run `factory/bin/job queue` again and start its
+4. Each time a job finishes, run `factory/bin/job queue` again and start its
    `resume` lines you aren't already running and its `new` lines.
-4. When nothing is queued or running, print `factory/bin/job summary <ids>`
+5. When nothing is queued or running, print `factory/bin/job summary <ids>`
    for the jobs this run touched, then list what waits on a human: PRs to
    review (merge one to approve it, or give feedback with `/factory`) and
    questions waiting on authors.
@@ -237,7 +245,7 @@ tabs. Keep exactly one scheduled task with prompt `/factory run`,
 already booked at that cron, leave it. Otherwise `CronDelete` every
 `/factory run` task and `CronCreate` the new one.
 
-- When nothing is queued or running (step 4), `CronDelete` it.
+- When nothing is queued or running (step 5), `CronDelete` it.
 - When `factory/resume.off` exists, book nothing and `CronDelete` any
   `/factory run` task.
 - When the task fires while jobs are running normally, it is an ordinary
@@ -247,9 +255,9 @@ already booked at that cron, leave it. Otherwise `CronDelete` every
 
 ## /factory run <n>
 
-Run one issue with the same steps. If `factory/bin/job queue` shows a job for
-it, resume that job; otherwise `factory/bin/job create <n>`. Finish with the
-summary line for that job.
+Run one issue with the same steps, without the update check in step 1. If
+`factory/bin/job queue` shows a job for it, resume that job; otherwise
+`factory/bin/job create <n>`. Finish with the summary line for that job.
 
 ## /factory <anything>
 

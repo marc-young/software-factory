@@ -55,6 +55,16 @@ For ACCEPT, rate:
   `security` if it touches auth, permissions, user input reaching queries,
   shells or HTML, secrets, or payments. Both, or `none`.
 
+## Update issues
+
+An update issue is one titled exactly `Update the factory from software-factory`.
+`factory/bin/update --check` files it; the job runs `factory/bin/update`, which
+merges a new software-factory version into this project. Accept it as written:
+`DECISION: ACCEPT`, `RISK: high`, `SURFACES: security`, `RESCOPED: no`. The
+Scope says the job runs `factory/bin/update` and resolves its conflicts, and
+names any manual files the issue lists: the job doesn't touch those, and a
+human applies them in a direct PR to the base branch.
+
 ## Write intake.md
 
 ```markdown

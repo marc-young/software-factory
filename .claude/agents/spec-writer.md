@@ -38,6 +38,22 @@ in the main checkout; your one file goes there.
 5. `factory/local/spec-writer.md` in the worktree, if it exists: the project's
    conventions for writing specs. A missing file means no project additions.
 
+## Update issues
+
+An update issue is one titled exactly `Update the factory from software-factory`.
+For one, write a short spec built from `factory/bin/update`, not from the issue
+body:
+
+- The builder runs `factory/bin/update` in the worktree and brings its
+  `Update factory to <short>` commit onto the job branch with
+  `git merge --ff-only`.
+- It resolves every conflict so the project's tailoring stays and upstream's
+  changes come in.
+- It records the script's full output in build.md.
+- The spec lists any `manual` files the issue names. The job doesn't touch
+  them; a human applies each one in a direct PR to the base branch.
+- The spec requires the approver to escalate when any `manual` file exists.
+
 ## Write spec.md
 
 ```markdown
