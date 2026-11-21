@@ -51,8 +51,8 @@ done
 chmod +x factory/checks.sh factory/bin/job factory/bin/gate factory/bin/route
 ```
 
-Don't copy `README.md`, `DESIGN.md`, `INSTALL.md`, `LICENSE`, `examples/` or
-`docs/`. They describe the reference, not the user's project.
+Don't copy `README.md`, `DESIGN.md`, `INSTALL.md`, `LICENSE`, `examples/`, `docs/` or
+`tests/`. They describe the reference, not the user's project.
 
 ## 2. Adapt
 
