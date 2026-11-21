@@ -47,6 +47,30 @@ class FactoryTreeTest(unittest.TestCase):
         if intake is not None:
             (d / "intake.md").write_text(intake, encoding="utf-8")
 
+    def git(self, *args):
+        """git in <tmp>, the copied scripts' REPO."""
+        return subprocess.run(["git", *args], cwd=self.factory.parent, capture_output=True, text=True, check=True)
+
+    def init_repo(self):
+        """Make <tmp> a git repo with one commit."""
+        self.git("init", "-q")
+        self.git("-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false",
+                 "commit", "-q", "--allow-empty", "-m", "init")
+
+    def fake_gh(self, open_issues):
+        """A stand-in `gh` through FACTORY_GH: every PR is merged; `issue list` prints open_issues."""
+        script = self.factory.parent / "gh.py"
+        script.write_text(
+            "import json, sys\n"
+            "args = sys.argv[1:]\n"
+            "if args[:2] == ['pr', 'view']:\n"
+            "    print(json.dumps({'state': 'MERGED'}))\n"
+            "elif args[:2] == ['issue', 'list']:\n"
+            f"    print(json.dumps({open_issues!r}))\n"
+            "else:\n"
+            "    sys.exit(f'fake gh: unexpected {args}')\n", encoding="utf-8")
+        self.env["FACTORY_GH"] = str(script)
+
     def read_job(self, job_id):
         return json.loads((self.jobs / job_id / "job.json").read_text(encoding="utf-8"))
 
