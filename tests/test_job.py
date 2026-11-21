@@ -67,6 +67,25 @@ class JobTest(FactoryTreeTest):
         self.assertIn("not ACCEPT", res.stderr)
         self.assertEqual(self.read_job("001-fixture")["stage"], "intake")
 
+    def test_advance_to_gate_refuses_build_md_from_earlier_round(self):
+        self.make_job("001-fixture", stage="build", round=2)
+        (self.jobs / "001-fixture" / "build.md").write_text("STATUS: READY (round 1)\n", encoding="utf-8")
+        res = self.run_bin("job", "advance", "001-fixture", "gate")
+        self.assertNotEqual(res.returncode, 0)
+        self.assertTrue(res.stderr.startswith("job:"), res.stderr)
+        self.assertIn("round 1", res.stderr)
+        self.assertIn("round 2", res.stderr)
+        self.assertEqual(self.read_job("001-fixture")["stage"], "build")
+
+    def test_advance_to_gate_refuses_build_md_without_round(self):
+        self.make_job("001-fixture", stage="build", round=2)
+        (self.jobs / "001-fixture" / "build.md").write_text("STATUS: READY\n", encoding="utf-8")
+        res = self.run_bin("job", "advance", "001-fixture", "gate")
+        self.assertNotEqual(res.returncode, 0)
+        self.assertIn("names no round", res.stderr)
+        self.assertIn("round 2", res.stderr)
+        self.assertEqual(self.read_job("001-fixture")["stage"], "build")
+
 
 if __name__ == "__main__":
     unittest.main()
