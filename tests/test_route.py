@@ -44,7 +44,7 @@ class RouteTest(FactoryTreeTest):
         res = self.run_bin("route", "001-fixture")
         self.assertNotEqual(res.returncode, 0)
         self.assertIn("route:", res.stderr)
-        self.assertIn("isn't in config.json routing", res.stderr)
+        self.assertIn("isn't in routing in factory/config.json or factory/config.local.json", res.stderr)
 
 
 if __name__ == "__main__":

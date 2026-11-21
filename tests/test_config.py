@@ -1,0 +1,106 @@
+"""Tests for factory/bin/factory_config.py: config.json merged with config.local.json."""
+
+import importlib.util
+import json
+import sys
+import unittest
+
+from tests.factory_tree import REPO, FactoryTreeTest, intake_md
+
+
+def import_factory_config():
+    spec = importlib.util.spec_from_file_location("factory_config", REPO / "factory" / "bin" / "factory_config.py")
+    module = importlib.util.module_from_spec(spec)
+    saved, sys.dont_write_bytecode = sys.dont_write_bytecode, True  # no __pycache__ in factory/bin/
+    try:
+        spec.loader.exec_module(module)
+    finally:
+        sys.dont_write_bytecode = saved
+    return module
+
+
+factory_config = import_factory_config()
+
+
+class MergeTest(unittest.TestCase):
+    def test_nested_object_merges_key_by_key(self):
+        base = {"routing": {"low": {"code": "haiku"}, "medium": {"code": "sonnet"}}}
+        local = {"routing": {"medium": {"code": "opus"}}}
+        merged = factory_config.merge(base, local)
+        self.assertEqual(merged, {"routing": {"low": {"code": "haiku"}, "medium": {"code": "opus"}}})
+        self.assertEqual(base["routing"]["medium"], {"code": "sonnet"})
+        self.assertEqual(local, {"routing": {"medium": {"code": "opus"}}})
+
+    def test_list_replaced_whole(self):
+        merged = factory_config.merge({"protected_paths": ["a", "b"], "x": 1}, {"protected_paths": ["c"]})
+        self.assertEqual(merged, {"protected_paths": ["c"], "x": 1})
+
+    def test_scalar_replaced(self):
+        merged = factory_config.merge({"concurrency": 1, "max_rounds": 3}, {"concurrency": 4})
+        self.assertEqual(merged, {"concurrency": 4, "max_rounds": 3})
+
+    def test_local_only_key_added(self):
+        merged = factory_config.merge({"concurrency": 1}, {"extra": {"a": 1}})
+        self.assertEqual(merged, {"concurrency": 1, "extra": {"a": 1}})
+
+    def test_null_replaces_value(self):
+        merged = factory_config.merge({"ports": {"base": 5100, "step": 10}}, {"ports": None})
+        self.assertEqual(merged, {"ports": None})
+
+
+class LoadTest(FactoryTreeTest):
+    def test_missing_local_file_returns_config_json(self):
+        self.assertEqual(factory_config.load(self.factory), self.config())
+
+    def test_route_uses_local_override(self):
+        self.write_local_config({"routing": {"medium": {"code": "opus"}}})
+        shipped = self.config()["routing"]
+        for i, risk in enumerate(("low", "medium", "high"), 1):
+            job_id = f"00{i}-fixture"
+            self.make_job(job_id, intake_md(risk=risk, surfaces="none"))
+            res = self.run_bin("route", job_id)
+            self.assertEqual(res.returncode, 0, res.stderr)
+            expected = {"code": "opus"} if risk == "medium" else shipped[risk]
+            self.assertEqual(self.read_job(job_id)["agents"]["reviewers"], expected)
+
+    def test_invalid_local_json_fails_cleanly(self):
+        self.write_local_config("{")
+        self.make_job("001-fixture", intake_md())
+        res = self.run_bin("route", "001-fixture")
+        self.assertNotEqual(res.returncode, 0)
+        self.assertIn("config.local.json", res.stderr)
+        self.assertNotIn("Traceback", res.stderr)
+        self.assertEqual(len(res.stderr.strip().splitlines()), 1, res.stderr)
+
+    def test_gate_protects_factory_local_despite_empty_protected_paths(self):
+        repo = self.factory.parent
+        commit = ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "commit", "-q", "-m"]
+        self.init_repo()
+        local_md = self.factory / "local" / "builder.md"
+        local_md.parent.mkdir()
+        local_md.write_text("Use tabs.\n", encoding="utf-8")
+        self.git("add", "factory/local/builder.md")
+        self.git(*commit, "add local file")
+        self.git("update-ref", "refs/remotes/origin/main", "HEAD")
+        local_md.write_text("Use spaces.\n", encoding="utf-8")
+        self.git(*commit, "change local file", "factory/local/builder.md")
+        self.write_local_config({"protected_paths": []})
+
+        self.make_job("001-fixture", stage="gate", round=1)
+        job_json = self.jobs / "001-fixture" / "job.json"
+        job = json.loads(job_json.read_text(encoding="utf-8"))
+        job["worktree"] = str(repo)
+        job_json.write_text(json.dumps(job), encoding="utf-8")
+        (self.jobs / "001-fixture" / "round-1").mkdir()
+
+        res = self.run_bin("gate", "001-fixture")
+        self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+        self.assertIn("GATE: FAIL", res.stdout)
+        self.assertIn("factory/local/builder.md", res.stdout)
+        checks = (self.jobs / "001-fixture" / "round-1" / "checks.md").read_text(encoding="utf-8")
+        self.assertTrue(checks.startswith("GATE: FAIL"), checks)
+        self.assertIn("- M factory/local/builder.md", checks)
+
+
+if __name__ == "__main__":
+    unittest.main()
