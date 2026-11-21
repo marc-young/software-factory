@@ -4,8 +4,9 @@ You are a coding agent installing this factory into the user's project. Copy
 what's generic, adapt what's repo-specific, verify it, and report. Work in the
 project's root. Don't clone this repository.
 
-The source is the folder the user pointed you at. On GitHub, read files from
-`https://raw.githubusercontent.com/zazencodes/zazencodes-season-3/main/src/software-factory-claude-code-v2/<path>`.
+The source is `https://github.com/marc-young/software-factory`. Read files from
+`https://raw.githubusercontent.com/marc-young/software-factory/<sha>/<path>`,
+at the one commit SHA you resolve in step 1.
 
 ## 0. Check the project
 
@@ -18,43 +19,32 @@ Stop and tell the user if any of these fail:
 - `claude --version` is 2.1.257 or later.
 - `python3 --version` is 3.10 or later. The scripts use only the standard
   library.
-- None of the files in step 1 already exist. If one does, show the user the
-  clash and ask before overwriting. For `.claude/settings.json`, merge the
+- None of the files step 1 writes already exist: the paths in the
+  source's `factory/manifest.txt`, plus `factory/checks.sh` and
+  `factory/UPSTREAM`. If one does, show the user the clash and ask before
+  overwriting. For `.claude/settings.json`, merge the
   `permissions.allow` entries into the existing file instead.
 
 ## 1. Copy
 
-Copy these files to the same paths in the project, unchanged:
-
-```
-.claude/skills/factory/SKILL.md
-.claude/agents/intake.md
-.claude/agents/spec-writer.md
-.claude/agents/builder.md
-.claude/agents/reviewer-code.md
-.claude/agents/reviewer-security.md
-.claude/agents/reviewer-ux.md
-.claude/agents/reviewer-ui.md
-.claude/agents/approver.md
-factory/config.json
-factory/checks.sh
-factory/bin/job
-factory/bin/gate
-factory/bin/route
-factory/bin/statusline
-factory/bin/resume-at
-factory/bin/factory_config.py
-factory/dashboard.html
-.claude/settings.json
-```
+`factory/manifest.txt` lists the shipped files, one path per line (skip blank
+lines and lines starting with `#`). Copy them all from one commit, to the same
+paths in the project, unchanged, plus `factory/checks.sh`, the project-owned
+placeholder that step 2 fills in. Then record that commit in
+`factory/UPSTREAM`:
 
 ```bash
-SRC=https://raw.githubusercontent.com/zazencodes/zazencodes-season-3/main/src/software-factory-claude-code-v2
-for f in <the paths above>; do
+SHA=$(git ls-remote https://github.com/marc-young/software-factory.git refs/heads/main | cut -f1)
+SRC=https://raw.githubusercontent.com/marc-young/software-factory/$SHA
+mkdir -p factory && curl -fsSL "$SRC/factory/manifest.txt" -o factory/manifest.txt
+for f in $(grep -v '^[[:space:]]*\(#\|$\)' factory/manifest.txt) factory/checks.sh; do
   mkdir -p "$(dirname "$f")" && curl -fsSL "$SRC/$f" -o "$f"
 done
-chmod +x factory/checks.sh factory/bin/job factory/bin/gate factory/bin/route factory/bin/statusline factory/bin/resume-at
+echo "$SHA" > factory/UPSTREAM
+chmod +x factory/checks.sh factory/bin/*
 ```
+
+`factory/UPSTREAM` must hold the full 40-character SHA and a newline.
 
 If the project already has `.claude/settings.json`, don't overwrite it: add
 the entries of this one's `permissions.allow` list to its `permissions.allow`.
@@ -68,13 +58,25 @@ Adapt the factory only through files the project owns. Never edit a shipped
 file: an update overwrites them.
 
 - **Shipped** (overwritten on update): the skill in `.claude/skills/factory/`,
-  the agents in `.claude/agents/`, `factory/config.json`, `factory/bin/*` and
-  `factory/dashboard.html`.
+  the agents in `.claude/agents/`, `factory/config.json`, `factory/bin/*`,
+  `factory/dashboard.html` and `factory/manifest.txt`, the list of them.
 - **Project-owned** (an update never touches them): `factory/checks.sh`,
-  `factory/local/` and `factory/config.local.json`.
+  `factory/local/`, `factory/config.local.json` and `factory/UPSTREAM`.
+  `factory/UPSTREAM` records the software-factory commit the shipped files came
+  from. Never edit it by hand: `factory/bin/update` writes it.
 - `.claude/settings.json` stays one file, because Claude Code reads only that
   file. The project adds its own allowlist entries there, so it is the one
   shipped file an update has to merge rather than overwrite.
+
+**Updating.** From a clean tree, run
+`factory/bin/update [--ref REF] [--from URL] [--base SHA]`. It fetches `REF`
+(default `main`) and makes a `factory-update/<short-sha>` branch to review and
+merge: shipped files the project never changed are replaced, the rest are
+three-way merged. Conflicts are committed with their markers; resolve them on
+that branch before merging it. `--base <sha>` updates an install that predates
+`factory/UPSTREAM`: pass the commit it was copied from. An `upstream_url` key in
+`factory/config.local.json` overrides the default upstream, and `--from`
+overrides both.
 
 **`factory/checks.sh`.** Replace the placeholder with the project's real
 checks: install dependencies if a fresh worktree needs them, then lint,
@@ -215,8 +217,10 @@ gh label create factory:needs-human --color D93F0B --description "The factory ne
    belong in `factory/local/`.
 6. `git check-ignore factory/jobs/x .worktrees/x factory/limits.json factory/resume.off`
    prints all four paths, `git check-ignore --no-index factory/bin/job` prints nothing, and
-   `git status --porcelain --untracked-files=all` lists every file from step 1
-   (the skill, the agents and `factory/`) as committable.
+   `git status --porcelain --untracked-files=all` lists every file in
+   `factory/manifest.txt`, plus `factory/checks.sh` and `factory/UPSTREAM`, as
+   committable.
+7. `factory/UPSTREAM` holds a 40-character hex SHA (`grep -Ex '[0-9a-f]{40}' factory/UPSTREAM`).
 
 ## 4. Hand over
 
