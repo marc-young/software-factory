@@ -42,7 +42,7 @@ factory/bin/job
 factory/bin/gate
 factory/bin/route
 factory/bin/statusline
-factory/bin/resume
+factory/bin/resume-at
 factory/dashboard.html
 .claude/settings.json
 ```
@@ -52,7 +52,7 @@ SRC=https://raw.githubusercontent.com/zazencodes/zazencodes-season-3/main/src/so
 for f in <the paths above>; do
   mkdir -p "$(dirname "$f")" && curl -fsSL "$SRC/$f" -o "$f"
 done
-chmod +x factory/checks.sh factory/bin/job factory/bin/gate factory/bin/route factory/bin/statusline factory/bin/resume
+chmod +x factory/checks.sh factory/bin/job factory/bin/gate factory/bin/route factory/bin/statusline factory/bin/resume-at
 ```
 
 If the project already has `.claude/settings.json`, don't overwrite it: add
@@ -123,26 +123,24 @@ Each job works in its own git worktree, a full checkout of the repo at
 read `.gitignore` sees those copies too; exclude `.worktrees/` in its config.
 ```
 
-**`.gitignore`.** Append these six lines:
+**`.gitignore`.** Append these four lines:
 
 ```gitignore
 /factory/jobs/
 /.worktrees/
 /factory/limits.json
-/factory/resume.json
-/factory/resume.log
 /factory/resume.off
 ```
 
 `factory/jobs/` is runtime state (job metadata, specs, reviews, check logs)
 local to the machine running the factory. Each job's worktree is a full
 checkout in `.worktrees/<job-id>`. `factory/limits.json` is the latest limit
-usage that `factory/bin/statusline` saves for the dashboard. The three
-`factory/resume.*` files belong to the automatic restart (step 4): the pending
-timer, its log and the off switch. None of them belongs in the repo.
+usage that `factory/bin/statusline` saves for the dashboard and
+`factory/bin/resume-at`. `factory/resume.off` is the off switch for the
+automatic restart (step 4). None of them belongs in the repo.
 Everything you copied in step 1 does: the skill in `.claude/skills/factory/`,
 the agents in `.claude/agents/`, `.claude/settings.json` and the rest of
-`factory/` are part of the project and get committed, so ignore only these six
+`factory/` are part of the project and get committed, so ignore only these four
 paths, never `.claude/` or `factory/`.
 
 **Labels.** Create them on GitHub:
@@ -163,8 +161,8 @@ gh label create factory:needs-human --color D93F0B --description "The factory ne
    `description`, `tools`, `model`, and `hooks` on the builder. Claude Code
    ignores unknown keys without a warning, so a typo silently changes behaviour.
 4. `python3 -m json.tool factory/config.json` succeeds.
-5. `git check-ignore factory/jobs/x .worktrees/x factory/limits.json factory/resume.json factory/resume.log factory/resume.off`
-   prints all six paths, and
+5. `git check-ignore factory/jobs/x .worktrees/x factory/limits.json factory/resume.off`
+   prints all four paths, and
    `git status --porcelain --untracked-files=all` lists every file from step 1
    (the skill, the agents and `factory/`) as committable.
 
@@ -185,57 +183,59 @@ Then tell the user, in a few lines:
 - To start carefully, set `concurrency` to 1 in `factory/config.json` and read
   every PR until they trust it.
 - The status line shows their 5-hour and weekly limit usage on the dashboard,
-  and it is required for the automatic restart below. Tell them how to set it
+  and it makes the automatic restart below wake at the right time. Without it
+  the restart falls back to 5 hours after the last step. Tell them how to set it
   up; don't edit their Claude Code settings yourself. They
   add this to `~/.claude/settings.json` or the project's
   `.claude/settings.local.json`, with the project's absolute path (on Windows
   the command is `python` instead of `python3`):
 
   ```json
-  "statusLine": {"type": "command", "command": "python3 /absolute/path/to/project/factory/bin/statusline"}
+  "statusLine": {"type": "command", "command": "python3 /absolute/path/to/project/factory/bin/statusline", "refreshInterval": 60}
   ```
 
-  This replaces any status line they already have. The figures are only as
-  fresh as their last active Claude Code session.
+  This replaces any status line they already have. `"refreshInterval": 60`
+  re-runs it every minute, which keeps `factory/limits.json` fresh while the
+  orchestrator waits on subagents. The figures are only as fresh as their last
+  open Claude Code session.
 - What the automatic restart does, from the section below.
 
 ### Automatic restart after a limit
 
-When a run stops at a usage limit, the factory restarts itself once after the
-limit resets. This needs the status line above.
+When a run stops at a usage limit, the factory carries on by itself after the
+limit resets, in the same Claude Code session.
 
-- **What arms it.** Each time Claude Code runs the status line, it checks the
-  limits. When the 5-hour or weekly window is at 100% and a job in
-  `factory/jobs/` is still in a running stage (not waiting on a human, merged
-  or rejected), it starts one detached timer for that window's reset time plus
-  5 minutes. When both windows are full, it waits for the later reset.
-- **When it fires.** At that time the timer checks again. If no job is still
-  running, or the feature is off, it logs why and stops. Otherwise it runs
-  `claude -p "/factory run"` in the project root, with no window.
-- **Once only.** Each timer restarts the factory once. If the restarted run
-  hits a limit again, nothing restarts it a second time.
-- **Permissions.** The unattended run can't prompt, so it uses only the
-  allowlist in `.claude/settings.json`: `git`, `gh issue`, `gh pr` and
+- **How it works.** While jobs are queued or running, the orchestrator keeps
+  one one-shot scheduled task (`CronCreate`, not recurring) that runs
+  `/factory run`. It books it 3 minutes after the reset it has to wait for:
+  the weekly reset when that window is at 95% or more, otherwise the 5-hour
+  reset, otherwise 5 hours from now. `factory/bin/resume-at` reads
+  `factory/limits.json` and prints that time. The orchestrator refreshes the
+  booking at each step and cancels it when the queue is empty.
+- **Same session.** The task fires in the orchestrator's own session, with the
+  same permissions, so there is never a second orchestrator and no cap on how
+  long it waits for agents. When it fires while jobs are still running, it
+  starts only what isn't already running.
+- **Only while the session is open.** The booking lives in that session.
+  Closing the terminal or the session means nothing restarts; run
+  `/factory run` yourself after the reset.
+- **Stopped agents.** An agent that a limit stopped is run again from its
+  job's current step, not counted as a failure.
+- **Permissions.** A resumed run happens while nobody is watching, so a
+  permission prompt would stall it. `.claude/settings.json` allows the commands
+  the factory needs without asking: `git`, `gh issue`, `gh pr` and
   `gh label`, `factory/bin/job`, `gate` and `route`, `factory/checks.sh`,
   `cat`, `head` and `ls`, and the file and agent tools. Other `gh` commands,
   such as `gh api`, `gh secret` and `gh repo delete`, are not on it. It never
-  skips permissions. A command outside the list fails in the unattended run
-  instead of prompting. If the project's jobs need a dev server or
-  `agent-browser`, add those commands to the allowlist yourself.
+  skips permissions. A command outside the list still prompts and waits for
+  you. If the project's jobs need a dev server or `agent-browser`, add those
+  commands to the allowlist yourself.
 - **The allowlist applies to every session.** `.claude/settings.json` is a
   project settings file, so every Claude Code session in this repo, including
   the ones you start yourself, runs these commands and tools without asking.
   The allowlist is not a sandbox: an allowed command such as `git`, or code
   written to a file that `factory/checks.sh` runs, can still do anything you
   can.
-- **Log.** The timer and the run write to `factory/resume.log`.
-- **Pending timer.** `factory/resume.json` shows when the timer fires
-  (`fires_at`, UTC) and its process id (`pid`). Only one timer is pending at a
-  time.
-- **Cancel it.** Stop the process with `kill <pid>` on macOS/Linux or
-  `taskkill /PID <pid> /F` on Windows, then delete `factory/resume.json`.
-- **Turn it off.** Create an empty `factory/resume.off`. Delete it to turn the
-  restart back on. The status line checks it before arming, and the timer
-  checks it again when it fires.
-- **Warning.** After the restart, don't type in the old interactive window
-  that hit the limit. That can start a second orchestrator on the same jobs.
+- **Turn it off.** Create an empty `factory/resume.off`. The orchestrator
+  then books nothing and cancels any booking it holds. Delete the file to turn
+  the restart back on.
