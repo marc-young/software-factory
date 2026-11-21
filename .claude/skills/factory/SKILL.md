@@ -112,10 +112,15 @@ decision:
 gate's `round-<N-1>/checks.md`, the reviews in `round-<N-1>/`, or
 `feedback-<k>.md`. When it returns, read `build.md`'s first line:
 
-- `STATUS: READY`: `factory/bin/job advance <id> gate`, then go to **gate**. If
-  `advance` refuses (nothing pushed, no PR, a dirty tree), resume the builder
-  once with the refusal. If it refuses again, stop this job and tell the user.
-- `STATUS: BLOCKED`: `factory/bin/job advance <id> needs-human`.
+- `STATUS: READY (round <N>)`: `factory/bin/job advance <id> gate`, then go to
+  **gate**. If `advance` refuses (nothing pushed, no PR, a dirty tree), resume
+  the builder once with the refusal. If it refuses again, stop this job and tell
+  the user.
+- `STATUS: BLOCKED (round <N>)`: `factory/bin/job advance <id> needs-human`.
+- If `advance` refuses because `build.md` names another round or no round, the
+  builder stopped before it finished the round. Resume it once to finish round
+  `<N>` and rewrite `build.md`. If it refuses again, stop this job and tell the
+  user.
 
 **gate.** Run `factory/bin/gate <id>`. It prints `GATE: PASS` or `GATE: FAIL`.
 
