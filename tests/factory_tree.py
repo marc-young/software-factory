@@ -50,8 +50,8 @@ class FactoryTreeTest(unittest.TestCase):
     def read_job(self, job_id):
         return json.loads((self.jobs / job_id / "job.json").read_text(encoding="utf-8"))
 
-    def run_bin(self, script, *args):
-        return subprocess.run([sys.executable, str(self.factory / "bin" / script), *args],
+    def run_bin(self, script, *args, input=None):
+        return subprocess.run([sys.executable, str(self.factory / "bin" / script), *args], input=input,
                               capture_output=True, text=True, encoding="utf-8", env=self.env)
 
 

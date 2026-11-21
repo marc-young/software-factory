@@ -1,0 +1,81 @@
+#!/usr/bin/env python3
+"""Claude Code status line: show the 5-hour and weekly limit usage, and save it for the dashboard.
+
+Usage: statusline < session.json
+
+Set it as the status line command in Claude Code's settings:
+  "statusLine": {"type": "command", "command": "python3 /path/to/project/factory/bin/statusline"}
+
+Claude Code pipes the session JSON on stdin. The script reads
+rate_limits.five_hour and rate_limits.seven_day, writes them to
+factory/limits.json when at least one is present, and prints one line such as
+`5h 42% · wk 18%`. It always exits 0 and never prints a traceback.
+"""
+
+import json
+import math
+import os
+import sys
+import tempfile
+from datetime import datetime, timezone
+from pathlib import Path
+
+LIMITS = Path(__file__).resolve().parents[1] / "limits.json"
+WINDOWS = ("five_hour", "seven_day")
+
+
+def number(v):
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+
+
+def iso(t):
+    return datetime.fromtimestamp(t, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def window(limits, name):
+    """{"used_percentage", "resets_at"} for a valid window, else None."""
+    w = limits.get(name) if isinstance(limits, dict) else None
+    if not isinstance(w, dict) or not number(w.get("used_percentage")) or not number(w.get("resets_at")):
+        return None
+    try:
+        return {"used_percentage": float(w["used_percentage"]), "resets_at": iso(w["resets_at"])}
+    except (OverflowError, OSError, ValueError):
+        return None
+
+
+def save(windows):
+    snapshot = dict(windows, updated_at=iso(datetime.now(timezone.utc).timestamp()))
+    fd, tmp = tempfile.mkstemp(dir=LIMITS.parent, prefix=".limits-", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(json.dumps(snapshot, indent=2) + "\n")
+        os.replace(tmp, LIMITS)
+    except BaseException:
+        os.unlink(tmp)
+        raise
+
+
+def pct(w):
+    return f"{math.floor(w['used_percentage'] + 0.5)}%" if w else "--"
+
+
+def main():
+    windows = dict.fromkeys(WINDOWS)
+    try:
+        data = json.loads(sys.stdin.buffer.read().decode("utf-8"))
+        limits = data.get("rate_limits") if isinstance(data, dict) else None
+        windows = {name: window(limits, name) for name in WINDOWS}
+        if any(windows.values()):
+            save(windows)
+    except Exception:
+        pass
+    try:
+        sys.stdout.reconfigure(encoding="utf-8")
+        print(f"5h {pct(windows['five_hour'])} · wk {pct(windows['seven_day'])}")
+    except Exception:
+        pass
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
