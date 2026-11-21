@@ -5,14 +5,62 @@
 # the working directory. Keep it fast, deterministic and non-interactive: no
 # watch modes, no prompts, nothing that rewrites files.
 #
-# INSTALL.md replaces the line below with this project's real commands, e.g.:
-#
-#   npm ci --prefer-offline
-#   npm run lint
-#   npm run typecheck
-#   npm test -- --run
-#   npm run build
+# This repo is the factory itself, so the checks cover its scripts, config,
+# skill and agent definitions.
 set -euo pipefail
 
-echo "factory/checks.sh has no checks yet. Add this repo's test, lint, typecheck and build commands." >&2
-exit 1
+PY=$(command -v python3 || command -v python)
+
+echo "== factory/bin scripts compile"
+# compile() in memory: py_compile would write __pycache__ into the worktree.
+"$PY" - <<'EOF'
+import pathlib, sys
+bad = 0
+for f in sorted(pathlib.Path("factory/bin").iterdir()):
+    if f.is_file():
+        try:
+            compile(f.read_text(encoding="utf-8"), str(f), "exec")
+        except SyntaxError as e:
+            print(f"{f}: {e}", file=sys.stderr)
+            bad += 1
+sys.exit(bad)
+EOF
+
+echo "== factory/config.json is valid JSON"
+"$PY" -m json.tool factory/config.json > /dev/null
+
+echo "== shell scripts parse"
+bash -n factory/checks.sh
+
+echo "== skill and agent frontmatter"
+# Claude Code ignores unknown frontmatter keys without a warning, so a typo
+# silently changes behaviour. Allow only the keys each file type uses.
+"$PY" - <<'EOF'
+import pathlib, re, sys
+AGENT_KEYS = {"name", "description", "tools", "model", "hooks"}
+SKILL_KEYS = {"name", "description"}
+files = [(p, AGENT_KEYS) for p in sorted(pathlib.Path(".claude/agents").glob("*.md"))]
+files += [(p, SKILL_KEYS) for p in sorted(pathlib.Path(".claude/skills").glob("*/SKILL.md"))]
+bad = 0
+for path, allowed in files:
+    text = path.read_text(encoding="utf-8")
+    m = re.match(r"---\r?\n(.*?)\r?\n---\r?\n", text, re.S)
+    if not m:
+        print(f"{path}: no frontmatter", file=sys.stderr); bad += 1; continue
+    keys = set(re.findall(r"^([A-Za-z_-]+):", m.group(1), re.M))
+    for k in sorted(keys - allowed):
+        print(f"{path}: unknown key '{k}'", file=sys.stderr); bad += 1
+    for k in sorted({"name", "description"} - keys):
+        print(f"{path}: missing key '{k}'", file=sys.stderr); bad += 1
+    if "name" in keys and path.parent.name != "agents":
+        name = re.search(r"^name:\s*(\S+)", m.group(1), re.M).group(1)
+        if name != path.parent.name:
+            print(f"{path}: name '{name}' != folder '{path.parent.name}'", file=sys.stderr); bad += 1
+    elif "name" in keys:
+        name = re.search(r"^name:\s*(\S+)", m.group(1), re.M).group(1)
+        if name != path.stem:
+            print(f"{path}: name '{name}' != file name '{path.stem}'", file=sys.stderr); bad += 1
+sys.exit(bad)
+EOF
+
+echo "All checks passed."
