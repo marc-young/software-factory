@@ -32,15 +32,15 @@ class FactoryTreeTest(unittest.TestCase):
     def config(self):
         return json.loads((self.factory / "config.json").read_text(encoding="utf-8"))
 
-    def make_job(self, job_id, intake=None):
-        """A fresh intake-stage job, as `job create` writes it, with an optional intake.md."""
+    def make_job(self, job_id, intake=None, stage="intake", round=0):
+        """A fresh job, as `job create` writes it, with an optional intake.md, stage and round."""
         d = self.jobs / job_id
         d.mkdir()
         job = {
             "id": job_id, "issue": int(job_id.split("-")[0]), "title": "Fixture job",
             "issue_url": None, "pr": None, "pr_url": None, "branch": f"factory/{job_id}",
             "worktree": str(self.factory.parent / ".worktrees" / job_id),
-            "stage": "intake", "round": 0, "round_limit": 3, "intake": None, "agents": None,
+            "stage": stage, "round": round, "round_limit": 3, "intake": None, "agents": None,
             "gate": None, "reviews": {}, "cost_usd": 0.0, "started": "2026-01-01T00:00:00Z", "ended": None,
         }
         (d / "job.json").write_text(json.dumps(job, indent=2) + "\n", encoding="utf-8")
