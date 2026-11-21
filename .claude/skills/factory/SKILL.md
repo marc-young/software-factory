@@ -95,13 +95,22 @@ An agent that ends with a usage-limit error instead of its one-line reply has
 not failed. Don't `advance` its job: run the job's current step again, as under
 **Resuming**.
 
+An agent that returns without its file (`intake.md`, `spec.md`, `build.md`,
+`decision.md` or `round-<N>/review-<r>.md`) has given no result, even if its
+reply has a verdict. Resume that agent once with `SendMessage`:
+`<header> Your file <path> is missing. It is required: write it, then reply.`
+If the file is still missing when it returns, stop this job and tell the user
+which agent and which file. Never write the file for the agent. A usage-limit
+error is not a missing file: run the step again, as above. The steps below call
+this the missing-file rule.
+
 ## Advancing a job
 
 Each step below runs when the previous agent or script finishes. Report one
 short line per transition, e.g. `004-dark-mode #12: gate PASS → reviewing (code, ux, ui)`.
 
 **intake.** Spawn `intake` with `<header>`. When it returns, read its
-decision:
+decision (if `intake.md` is missing, apply the missing-file rule):
 
 - `ACCEPT`: run `factory/bin/route <id>`, then `factory/bin/job advance <id> spec`
   (it comments on the issue and creates the worktree). Go to **spec**.
@@ -110,7 +119,8 @@ decision:
 - `REJECT`: `factory/bin/job advance <id> rejected`.
 
 **spec.** Spawn `spec-writer` with `<header>`. When it returns,
-`factory/bin/job advance <id> build` and go to **build**.
+`factory/bin/job advance <id> build` and go to **build**. If it refuses because
+`spec.md` doesn't exist, apply the missing-file rule to `spec-writer`.
 
 **build.** Spawn or resume `builder-<id>` with
 `<header> Build round <N>. Port: <port>.` plus what this round is for: the
@@ -122,10 +132,11 @@ gate's `round-<N-1>/checks.md`, the reviews in `round-<N-1>/`, or
   the builder once with the refusal. If it refuses again, stop this job and tell
   the user.
 - `STATUS: BLOCKED (round <N>)`: `factory/bin/job advance <id> needs-human`.
-- If `advance` refuses because `build.md` names another round or no round, the
-  builder stopped before it finished the round. Resume it once to finish round
-  `<N>` and rewrite `build.md`. If it refuses again, stop this job and tell the
-  user.
+- If `build.md` is missing, or `advance` refuses because it names another round
+  or no round, the builder stopped before it finished the round. Apply the
+  missing-file rule: resume it once to finish round `<N>` and write `build.md`.
+  If `build.md` is still missing or `advance` refuses again, stop this job and
+  tell the user.
 
 **gate.** Run `factory/bin/gate <id>`. It prints `GATE: PASS` or `GATE: FAIL`.
 
@@ -140,8 +151,11 @@ gate's `round-<N-1>/checks.md`, the reviews in `round-<N-1>/`, or
 message**, so they run in parallel: `subagent_type` `reviewer-<r>`, model from
 the same map, prompt `<header> Review round <N>.` plus the port for `ux` and
 `ui`. **WAIT FOR ALL.** Each time one finishes, run
-`factory/bin/job sync <id>` so the dashboard fills in. When every reviewer has
-finished:
+`factory/bin/job sync <id>` so the dashboard fills in. If `sync` still shows a
+finished reviewer `pending`, its `round-<N>/review-<r>.md` is missing: apply the
+missing-file rule to that reviewer only, and keep waiting for the others. Don't
+advance until every reviewer has its file, or the job has been stopped. When
+every reviewer has finished:
 
 - all PASS: `factory/bin/job advance <id> approve`, then spawn `approver` with
   `<header> PR: #<pr>. Final round: <N>.`
@@ -149,7 +163,8 @@ finished:
   refuses because this was the last round), then resume the builder:
   `Round <N-1> reviews are in round-<N-1>/. Address every VERDICT: CHANGES, push, and update build.md for round <N>.`
 
-**approve.** When the approver returns, read `decision.md`'s first line:
+**approve.** When the approver returns, read `decision.md`'s first line (if
+`decision.md` is missing, apply the missing-file rule):
 
 - `APPROVE`: `factory/bin/job merge <id>`. It syncs the branch with the base,
   runs the gate again, pushes, and merges the PR, ending in `merged`. If any
