@@ -1,5 +1,7 @@
 """Tests for factory/bin/update and factory/manifest.txt, with local git repos only."""
 
+import ast
+import json
 import os
 import shutil
 import subprocess
@@ -241,6 +243,61 @@ class UpdateTest(unittest.TestCase):
         self.assertEqual(self.proj.git("show", "HEAD:c.md"), expected)
         self.assert_clean_on(new[:7])
 
+    def test_gate_protected_change_is_manual(self):
+        base, new = self.base_and_new({"a.md": "a\n", ".claude/settings.json": "{}\n"},
+                                      {"a.md": "a2\n", ".claude/settings.json": '{"new": 1}\n',
+                                       "factory/config.json": '{"labels": {"queue": "factory"}}\n',
+                                       "factory/bin/job": "job 2\n"},
+                                      MANIFEST + "a.md\n.claude/settings.json\nfactory/bin/job\n")
+        config = self.proj.read("factory/config.json")
+        res = self.update()
+        self.assertEqual(res.returncode, 0, res.stderr)
+        lines = res.stdout.splitlines()
+        for line in ("manual factory/config.json", "manual .claude/settings.json", "updated a.md",
+                     "added factory/bin/job"):
+            self.assertIn(line, lines)
+        self.assertIn("direct PR to the base branch", lines[-1])
+        self.assertEqual(self.proj.read("factory/config.json"), config)
+        self.assertEqual(self.proj.read(".claude/settings.json"), "{}\n")
+        self.assertEqual(self.proj.read("a.md"), "a2\n")
+        self.assertEqual(self.proj.read("factory/UPSTREAM"), new + "\n")
+        changed = self.proj.git("diff", "HEAD~1", "--name-only").split()
+        self.assertNotIn("factory/config.json", changed)
+        self.assertNotIn(".claude/settings.json", changed)
+        self.assert_clean_on(new[:7])
+
+    def test_gate_protected_updated_file_is_manual(self):
+        base = self.upstream({"factory/bin/job": "job 1\n"}, MANIFEST + "factory/bin/job\n")
+        self.install(base)
+        new = self.upstream({"factory/bin/job": "job 2\n",
+                             "factory/config.json": '{"labels": {"queue": "factory"}}\n'})
+        res = self.update()
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertIn("manual factory/config.json", res.stdout.splitlines())
+        self.assertIn("updated factory/bin/job", res.stdout.splitlines())
+        self.assertNotIn("factory/config.json", self.proj.git("diff", "HEAD~1", "--stat"))
+        self.assertEqual(self.proj.read("factory/UPSTREAM"), new + "\n")
+
+    def test_unchanged_gate_protected_file_not_manual(self):
+        self.base_and_new({"a.md": "a\n", ".claude/settings.json": "{}\n"}, {"a.md": "a2\n"})
+        self.proj.write(".claude/settings.json", '{"project": 1}\n')
+        self.proj.commit()
+        res = self.update()
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertFalse([line for line in res.stdout.splitlines() if line.startswith("manual")], res.stdout)
+        self.assertNotIn("direct PR", res.stdout)
+        self.assertEqual(self.proj.read(".claude/settings.json"), '{"project": 1}\n')
+
+    def test_dropped_gate_protected_file_not_deleted(self):
+        _, new = self.base_and_new({"a.md": "a\n", ".claude/settings.json": "{}\n"},
+                                   {".claude/settings.json": None}, MANIFEST + "a.md\n")
+        res = self.update()
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertIn("manual .claude/settings.json", res.stdout.splitlines())
+        self.assertNotIn("deleted .claude/settings.json", res.stdout.splitlines())
+        self.assertEqual(self.proj.read(".claude/settings.json"), "{}\n")
+        self.assert_clean_on(new[:7])
+
     def test_executable_bit_follows_upstream(self):
         base = self.upstream({"tool": "#!/bin/sh\n"}, MANIFEST + "tool\n")
         self.install(base)
@@ -252,6 +309,116 @@ class UpdateTest(unittest.TestCase):
         self.assertEqual(res.returncode, 0, res.stderr)
         self.assertIn("updated tool", res.stdout.splitlines())
         self.assertTrue(self.proj.git("ls-files", "-s", "tool").startswith("100755 "))
+
+    def check(self, open_issues=()):
+        """Run `update --check` with a FACTORY_GH stub. Returns (result, [{args, stdin}] for each gh call)."""
+        calls = self.tmp / "gh-calls.jsonl"
+        script = self.tmp / "gh.py"
+        script.write_text(
+            "import json, sys\n"
+            "args = sys.argv[1:]\n"
+            f"with open({str(calls)!r}, 'a', encoding='utf-8') as f:\n"
+            "    stdin = sys.stdin.read() if '--body-file' in args else ''\n"
+            "    f.write(json.dumps({'args': args, 'stdin': stdin}) + '\\n')\n"
+            "if args[:2] == ['issue', 'list']:\n"
+            f"    print(json.dumps({list(open_issues)!r}))\n"
+            "elif args[:2] == ['issue', 'create']:\n"
+            "    print('https://github.com/o/r/issues/99')\n"
+            "else:\n"
+            "    sys.exit(f'fake gh: unexpected {args}')\n", encoding="utf-8")
+        res = subprocess.run([sys.executable, str(self.proj.path / "factory" / "bin" / "update"), "--check",
+                              "--from", str(self.up.path)], capture_output=True, text=True, encoding="utf-8",
+                             cwd=self.tmp, env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1", FACTORY_GH=str(script)))
+        lines = calls.read_text(encoding="utf-8").splitlines() if calls.exists() else []
+        return res, [json.loads(line) for line in lines]
+
+    def snapshot(self):
+        return (self.proj.git("branch", "--show-current"), self.proj.git("rev-parse", "HEAD"), self.branches(),
+                self.proj.git("status", "--porcelain"))
+
+    def test_check_up_to_date(self):
+        base = self.upstream({"a.md": "a\n"}, MANIFEST + "a.md\n")
+        self.install(base)
+        res, calls = self.check()
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual(res.stdout, f"already up to date at {base[:7]}\n")
+        self.assertEqual(calls, [])
+
+    def test_check_files_issue(self):
+        base, _ = self.base_and_new({"a.md": "a\n"}, {"a.md": "a2\n"})
+        self.upstream({"factory/config.json": '{"labels": {"queue": "factory"}}\n'})
+        self.up.write("b.md", "b\n")
+        second = self.up.commit("Add b.md")
+        self.proj.write("a.md", "uncommitted\n")
+        before = self.snapshot()
+        res, calls = self.check([{"number": 3, "title": "Something else"}])
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertIn("https://github.com/o/r/issues/99", res.stdout)
+        self.assertEqual(self.snapshot(), before)
+        self.assertEqual(self.proj.read("a.md"), "uncommitted\n")
+        creates = [c for c in calls if c["args"][:2] == ["issue", "create"]]
+        self.assertEqual(len(creates), 1)
+        self.assertEqual(creates[0]["args"], ["issue", "create", "--title", "Update the factory from software-factory",
+                                              "--label", "factory", "--body-file", "-"])
+        body = creates[0]["stdin"]
+        log = self.up.git("log", "--format=%h %s", f"{base}..{second}").splitlines()
+        self.assertEqual(len(log), 3)
+        for line in log:
+            self.assertIn(line + "\n", body)
+        self.assertIn(base[:7], body)
+        self.assertIn(second[:7], body)
+        self.assertIn(str(self.up.path), body)
+        self.assertIn("`factory/config.json`: manual", body)
+        self.assertIn("running `factory/bin/update`", body)
+        listing = [c for c in calls if c["args"][:2] == ["issue", "list"]]
+        self.assertEqual(len(listing), 1)
+        for arg in ("--label", "factory", "--state", "open", "number,title"):
+            self.assertIn(arg, listing[0]["args"])
+
+    def test_check_no_manual_files(self):
+        self.base_and_new({"a.md": "a\n"}, {"a.md": "a2\n"})
+        res, calls = self.check()
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertIn("None: upstream changed no gate-protected file.", calls[-1]["stdin"])
+
+    def test_check_issue_already_open(self):
+        self.base_and_new({"a.md": "a\n"}, {"a.md": "a2\n"})
+        res, calls = self.check([{"number": 7, "title": "Update the factory from software-factory"}])
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertIn("#7", res.stdout)
+        self.assertFalse([c for c in calls if c["args"][:2] == ["issue", "create"]])
+
+    def test_check_commit_text_is_data(self):
+        self.base_and_new({"a.md": "a\n"}, {"a.md": "a2\n"})
+        subject = '$(touch pwned) "quoted" `x`'
+        self.up.write("b.md", "b\n")
+        self.up.commit(subject)
+        res, calls = self.check()
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertIn(subject, calls[-1]["stdin"])
+        for where in (self.tmp, self.proj.path, self.up.path, REPO):
+            self.assertFalse((where / "pwned").exists(), where)
+
+    def test_check_gh_failure_exits_2(self):
+        self.base_and_new({"a.md": "a\n"}, {"a.md": "a2\n"})
+        script = self.tmp / "gh.py"
+        script.write_text("import sys\nsys.exit('boom')\n", encoding="utf-8")
+        res = subprocess.run([sys.executable, str(self.proj.path / "factory" / "bin" / "update"), "--check",
+                              "--from", str(self.up.path)], capture_output=True, text=True, encoding="utf-8",
+                             env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1", FACTORY_GH=str(script)))
+        self.assertEqual(res.returncode, 2)
+        self.assertTrue(res.stderr.startswith("update: "), res.stderr)
+
+    def test_protected_list_mirrors_gate(self):
+        def constant(path, name):
+            module = ast.parse((REPO / path).read_text(encoding="utf-8"))
+            for node in module.body:
+                if isinstance(node, ast.Assign) and any(getattr(t, "id", None) == name for t in node.targets):
+                    return ast.literal_eval(node.value)
+            self.fail(f"{name} not found in {path}")
+
+        self.assertEqual(constant("factory/bin/update", "GATE_PROTECTED"),
+                         constant("factory/bin/gate", "FACTORY_FILES"))
 
 
 class ManifestTest(unittest.TestCase):
