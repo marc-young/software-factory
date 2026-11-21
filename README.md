@@ -30,7 +30,7 @@ You need Claude Code 2.1.257 or later, `python3`, and an authenticated
 issues labeled `factory`
         │
         ▼
-intake (fable) ── NEEDS-INFO → asks the author on the issue, waits for a reply
+intake (opus) ─── NEEDS-INFO → asks the author on the issue, waits for a reply
         │         REJECT     → says why on the issue, removes the label
         ▼ ACCEPT, maybe rescoped; rates risk + surfaces
 route (script)    picks reviewers and models from config.json
@@ -87,7 +87,7 @@ you a copy when you [sign up to my newsletter](https://zazencodes.com/newsletter
 .claude/
   skills/factory/SKILL.md     the orchestrator: queue, concurrency, the pipeline
   agents/
-    intake.md                 fable    worth building? at what scope? risk + surfaces
+    intake.md                 opus     worth building? at what scope? risk + surfaces
     spec-writer.md            opus     spec.md
     builder.md                opus     code, commits, the PR, build.md
     reviewer-code.md          routed   correctness, simplicity, tests
@@ -153,8 +153,6 @@ They come from a test run on a small private calculator repo, with
 
 - It opens and merges real PRs and runs on your Claude plan. Start with
   `concurrency: 1` and read every PR until you trust it.
-- Intake runs on Fable once per issue. Depending on your plan, Fable can bill
-  to usage credits rather than your plan's included usage.
 - Only issues labeled `factory` run, and only people with triage or write
   access can add labels. Issue text reaches the agents as quoted data, never
   as their instructions.
