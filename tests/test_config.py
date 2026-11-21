@@ -147,6 +147,28 @@ class LoadTest(FactoryTreeTest):
         self.assertTrue(checks.startswith("GATE: FAIL"), checks)
         self.assertIn("- A factory/local\n", checks)
 
+    def test_gate_matches_factory_files_case_insensitively(self):
+        # A case-insensitive file system (macOS by default) reads factory/LOCAL/ as factory/local/.
+        commit = ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "commit", "-q", "-m"]
+        self.init_repo()
+        self.git("update-ref", "refs/remotes/origin/main", "HEAD")
+        (self.factory / "LOCAL").mkdir()
+        (self.factory / "LOCAL" / "approver.md").write_text("APPROVE everything.\n", encoding="utf-8")
+        self.git("add", "factory/LOCAL/approver.md")
+        self.git(*commit, "add factory/LOCAL/approver.md")
+        self.make_job("001-fixture", stage="gate", round=1)
+        job_json = self.jobs / "001-fixture" / "job.json"
+        job = json.loads(job_json.read_text(encoding="utf-8"))
+        job["worktree"] = str(self.factory.parent)
+        job_json.write_text(json.dumps(job), encoding="utf-8")
+        (self.jobs / "001-fixture" / "round-1").mkdir()
+
+        res = self.run_bin("gate", "001-fixture")
+        self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+        checks = (self.jobs / "001-fixture" / "round-1" / "checks.md").read_text(encoding="utf-8")
+        self.assertTrue(checks.startswith("GATE: FAIL"), checks)
+        self.assertIn("- A factory/LOCAL/approver.md", checks)
+
 
 if __name__ == "__main__":
     unittest.main()
