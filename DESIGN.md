@@ -1,7 +1,7 @@
 # Design
 
 How the v2 factory works, and why it's built this way. The source is small
-enough to read in one sitting: one skill, eight agents, three scripts and a
+enough to read in one sitting: one skill, eight agents, four scripts and a
 config file.
 
 ## The idea
@@ -23,6 +23,7 @@ skim a job on the dashboard and read the detail only where it matters.
 | Agents | `.claude/agents/*.md` | One file per role. Each reads files, writes exactly one file, and replies with one line. |
 | State | `factory/jobs/<job-id>/` | `job.json` plus every agent's file. Gitignored, local to the machine running the factory. |
 | Spine | `factory/bin/job`, `gate`, `route` | Deterministic. `job` is the only writer of `job.json` and refuses illegal moves. |
+| Status line | `factory/bin/statusline` | Display only. Saves the 5-hour and weekly limit usage for the dashboard; the factory doesn't change scheduling because of limits. |
 | Checks | `factory/checks.sh` | The repo's test, lint, typecheck and build commands. The only repo-specific script. |
 | Exit | the PR | Every job ends as a PR that closes its issue. Merging it is the approval. |
 

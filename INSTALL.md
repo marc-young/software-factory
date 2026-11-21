@@ -40,6 +40,7 @@ factory/checks.sh
 factory/bin/job
 factory/bin/gate
 factory/bin/route
+factory/bin/statusline
 factory/dashboard.html
 ```
 
@@ -48,7 +49,7 @@ SRC=https://raw.githubusercontent.com/zazencodes/zazencodes-season-3/main/src/so
 for f in <the paths above>; do
   mkdir -p "$(dirname "$f")" && curl -fsSL "$SRC/$f" -o "$f"
 done
-chmod +x factory/checks.sh factory/bin/job factory/bin/gate factory/bin/route
+chmod +x factory/checks.sh factory/bin/job factory/bin/gate factory/bin/route factory/bin/statusline
 ```
 
 Don't copy `README.md`, `DESIGN.md`, `INSTALL.md`, `LICENSE`, `examples/`, `docs/` or
@@ -116,19 +117,21 @@ Each job works in its own git worktree, a full checkout of the repo at
 read `.gitignore` sees those copies too; exclude `.worktrees/` in its config.
 ```
 
-**`.gitignore`.** Append these two lines:
+**`.gitignore`.** Append these three lines:
 
 ```gitignore
 /factory/jobs/
 /.worktrees/
+/factory/limits.json
 ```
 
 `factory/jobs/` is runtime state (job metadata, specs, reviews, check logs)
 local to the machine running the factory. Each job's worktree is a full
-checkout in `.worktrees/<job-id>`. Neither belongs in the repo. Everything you
-copied in step 1 does: the skill in `.claude/skills/factory/`, the agents in
+checkout in `.worktrees/<job-id>`. `factory/limits.json` is the latest limit
+usage that `factory/bin/statusline` saves for the dashboard. None of them
+belongs in the repo. Everything you copied in step 1 does: the skill in `.claude/skills/factory/`, the agents in
 `.claude/agents/` and the rest of `factory/` are part of the project and get
-committed, so ignore only these two paths, never `.claude/` or `factory/`.
+committed, so ignore only these three paths, never `.claude/` or `factory/`.
 
 **Labels.** Create them on GitHub:
 
@@ -148,7 +151,7 @@ gh label create factory:needs-human --color D93F0B --description "The factory ne
    `description`, `tools`, `model`, and `hooks` on the builder. Claude Code
    ignores unknown keys without a warning, so a typo silently changes behaviour.
 4. `python3 -m json.tool factory/config.json` succeeds.
-5. `git check-ignore factory/jobs/x .worktrees/x` prints both paths, and
+5. `git check-ignore factory/jobs/x .worktrees/x factory/limits.json` prints all three paths, and
    `git status --porcelain --untracked-files=all` lists every file from step 1
    (the skill, the agents and `factory/`) as committable.
 
@@ -170,3 +173,15 @@ Then tell the user, in a few lines:
   bill to usage credits rather than the plan's included usage.
 - To start carefully, set `concurrency` to 1 in `factory/config.json` and read
   every PR until they trust it.
+- Optionally, the dashboard can show their 5-hour and weekly limit usage. Tell
+  them how to set it up; don't edit their Claude Code settings yourself. They
+  add this to `~/.claude/settings.json` or the project's
+  `.claude/settings.local.json`, with the project's absolute path (on Windows
+  the command is `python` instead of `python3`):
+
+  ```json
+  "statusLine": {"type": "command", "command": "python3 /absolute/path/to/project/factory/bin/statusline"}
+  ```
+
+  This replaces any status line they already have. The figures are only as
+  fresh as their last active Claude Code session.
