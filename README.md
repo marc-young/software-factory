@@ -101,6 +101,7 @@ factory/
   bin/job                     the only writer of job.json; refuses illegal moves; merges
   bin/gate                    runs checks.sh in a job's worktree → round-N/checks.md
   bin/route                   risk + surfaces → the job's reviewers and models
+  bin/statusline              Claude Code status line; saves limit usage → limits.json
   dashboard.html              the board
 examples/jobs/                finished jobs from a real run
 INSTALL.md                    instructions for the installing agent
@@ -122,6 +123,12 @@ time. Click a card to read every file the job wrote; each one opens with a
 short summary of what happened in that step. The header shows the GitHub
 repo, read from the jobs' issue URLs. To see the example jobs, copy
 `examples/jobs/` to `factory/jobs/` first.
+
+Above the board, a limits panel shows your 5-hour and weekly usage, when each
+resets, and whether you're blocked. It reads `factory/limits.json`, which
+`factory/bin/statusline` writes when you set it as Claude Code's `statusLine`
+(see the hand-over step in [`INSTALL.md`](INSTALL.md)). The figures are as
+fresh as your last active Claude Code session.
 
 Cost is the API-equivalent price of each job's agents, read from Claude Code's
 transcripts. On a subscription plan it shows where the spend goes, not what
