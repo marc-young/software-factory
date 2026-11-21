@@ -43,6 +43,7 @@ factory/bin/gate
 factory/bin/route
 factory/bin/statusline
 factory/bin/resume-at
+factory/bin/factory_config.py
 factory/dashboard.html
 .claude/settings.json
 ```
@@ -63,6 +64,18 @@ Don't copy `README.md`, `DESIGN.md`, `INSTALL.md`, `LICENSE`, `examples/`, `docs
 
 ## 2. Adapt
 
+Adapt the factory only through files the project owns. Never edit a shipped
+file: an update overwrites them.
+
+- **Shipped** (overwritten on update): the skill in `.claude/skills/factory/`,
+  the agents in `.claude/agents/`, `factory/config.json`, `factory/bin/*` and
+  `factory/dashboard.html`.
+- **Project-owned** (an update never touches them): `factory/checks.sh`,
+  `factory/local/` and `factory/config.local.json`.
+- `.claude/settings.json` stays one file, because Claude Code reads only that
+  file. The project adds its own allowlist entries there, so it is the one
+  shipped file an update has to merge rather than overwrite.
+
 **`factory/checks.sh`.** Replace the placeholder with the project's real
 checks: install dependencies if a fresh worktree needs them, then lint,
 typecheck, tests and build, whichever the project has. Find them in
@@ -72,33 +85,52 @@ It must be non-interactive, must not rewrite files (no `--fix`, no
 `--update-snapshots`), and must exit non-zero on any failure. Keep
 `set -euo pipefail`.
 
-**`factory/config.json`.**
+**`factory/config.local.json`.** The scripts read `factory/config.json` merged
+with this file. Write only the keys the project changes; create the file only
+if there is at least one:
 
-- `base_branch`: the default branch.
+- `base_branch`: the default branch, if it isn't `main`.
 - `merge_method`: `merge`, `squash` or `rebase`, one the repo allows
-  (`gh api repos/{owner}/{repo} --jq '{allow_merge_commit, allow_squash_merge, allow_rebase_merge}'`).
-- `protected_paths`: keep the two factory entries and don't add the project's
-  tests. Features legitimately change existing tests (a new required field
-  changes every fixture), and a protected test blocks the job with no way
-  through. The code reviewer catches weakened or special-cased tests instead.
-  Add a path only when no job should ever change it. They are fnmatch
-  patterns, so `*` also matches `/`.
+  (`gh api repos/{owner}/{repo} --jq '{allow_merge_commit, allow_squash_merge, allow_rebase_merge}'`),
+  if `merge` isn't allowed.
 - `ports`: move `base` if the project already uses ports 5100–5199.
-- Leave `concurrency`, `max_rounds`, `routing`, `surface_reviewers` and
-  `prices_usd_per_mtok` as they are unless the user asks.
+- `protected_paths`: extra paths no job should ever change.
+- `concurrency`: only if the user asks.
 
-**Agents.** The checklists are general on purpose. Tailor them to the stack
-without changing their structure, file names, first-line formats or one-line
-replies:
+```json
+{
+  "base_branch": "develop",
+  "ports": { "base": 6100 }
+}
+```
+
+The merge rule: objects merge key by key, and anything else, lists included,
+replaces the shipped value whole. So `"ports": { "base": 6100 }` keeps the
+shipped `step`, and a local `protected_paths` lists only the project's extra
+paths. The gate always protects the factory's own files
+(`.claude/settings.json`, `factory/checks.sh`, `factory/config.json`,
+`factory/config.local.json` and `factory/local/*`) whatever the list says.
+Don't add the project's tests. Features legitimately change existing tests (a
+new required field changes every fixture), and a protected test blocks the job
+with no way through. The code reviewer catches weakened or special-cased tests
+instead. They are fnmatch patterns, so `*` also matches `/`. Leave
+`max_rounds`, `routing`, `surface_reviewers` and `prices_usd_per_mtok` out
+unless the user asks.
+
+**`factory/local/<agent>.md`.** The agents' checklists are general on purpose.
+Each agent reads `factory/local/<agent>.md` if it exists, so write the
+project's additions there instead of editing the agent. Write only the files
+that have something to say:
 
 - `reviewer-security.md`: this project's hot spots (its auth, its data access
   rules, its payment and webhook code, where user input meets queries or HTML).
 - `reviewer-ui.md`: where the design tokens, theme and shared components live.
 - `reviewer-ux.md`: the kinds of users the app has.
 - `approver.md`: what a human must always see in this project, added to the
-  ESCALATE list.
-- `intake.md`: one line under **Decide** saying what the project is for, so
-  intake can tell what belongs.
+  ESCALATE list. It can only add to the list.
+- `intake.md`: what the project is for, so intake can tell what belongs.
+- `spec-writer.md`, `builder.md`, `reviewer-code.md`: project conventions for
+  that agent's work that `AGENTS.md` doesn't already cover.
 
 **`AGENTS.md`** (or `CLAUDE.md`, whichever the project uses; create `AGENTS.md`
 if neither exists). Every agent reads it. Make sure it says:
@@ -174,8 +206,11 @@ gh label create factory:needs-human --color D93F0B --description "The factory ne
 3. Each file in `.claude/agents/` has only these frontmatter keys: `name`,
    `description`, `tools`, `model`, and `hooks` on the builder. Claude Code
    ignores unknown keys without a warning, so a typo silently changes behaviour.
-4. `python3 -m json.tool factory/config.json` succeeds.
-5. `git check-ignore factory/jobs/x .worktrees/x factory/limits.json factory/resume.off`
+4. `python3 -m json.tool factory/config.json` succeeds, and so does
+   `python3 -m json.tool factory/config.local.json` if that file exists.
+5. No file in `.claude/agents/` differs from the source: project additions
+   belong in `factory/local/`.
+6. `git check-ignore factory/jobs/x .worktrees/x factory/limits.json factory/resume.off`
    prints all four paths, `git check-ignore --no-index factory/bin/job` prints nothing, and
    `git status --porcelain --untracked-files=all` lists every file from step 1
    (the skill, the agents and `factory/`) as committable.
@@ -194,7 +229,7 @@ Then tell the user, in a few lines:
 - Every job ends as a PR. The approver merges what it approves; the rest wait
   labeled `factory:needs-human`. Approve one by merging it on GitHub, or tell
   the factory what to change with `/factory <anything>`.
-- To start carefully, set `concurrency` to 1 in `factory/config.json` and read
+- To start carefully, set `concurrency` to 1 in `factory/config.local.json` and read
   every PR until they trust it.
 - The status line shows their 5-hour and weekly limit usage on the dashboard,
   and it makes the automatic restart below wake at the right time. Without it

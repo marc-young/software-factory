@@ -22,7 +22,7 @@ tell the user; never work around it.
 
 ```
 intake (opus)      → ACCEPT (scope possibly changed) | NEEDS-INFO | REJECT, posted as an issue comment
-route (script)     → reviewers + models from risk/surfaces via config.json
+route (script)     → reviewers + models from risk/surfaces via config.json merged with config.local.json
 worktree           → factory/<job-id> from origin/<base>
 spec-writer (opus) → spec.md
 builder (opus)     → commits; the first push opens a draft PR "Closes #<n>"
@@ -32,9 +32,10 @@ approver (opus)    → APPROVE: sync origin/<base>, gate, gh pr merge
                      ESCALATE: PR ready, decision as PR comment, label factory:needs-human
 ```
 
-A job has at most `max_rounds` build rounds (`config.json`); a round is one
-build → gate → review pass. `factory/bin/job advance` sends the job to
-`needs-human` instead of another round when the last one fails.
+A job has at most `max_rounds` build rounds (`config.json` merged with
+`config.local.json`); a round is one build → gate → review pass.
+`factory/bin/job advance` sends the job to `needs-human` instead of another
+round when the last one fails.
 
 ## Files
 
@@ -44,6 +45,8 @@ through the scripts. `factory/jobs/` is gitignored runtime state.
 
 ```
 <repo>/factory/config.json                     concurrency, rounds, labels, routing, prices
+<repo>/factory/config.local.json               the project's changes to config.json; merged over it
+<repo>/factory/local/<agent>.md                the project's additions for one agent
 <repo>/factory/checks.sh                       the repo's checks; the gate runs it
 <repo>/factory/bin/job                         the only writer of job.json
 <repo>/factory/bin/gate                        runs checks.sh in a worktree → round-N/checks.md

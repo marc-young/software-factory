@@ -18,8 +18,9 @@ https://github.com/zazencodes/zazencodes-season-3/tree/main/src/software-factory
 
 Your agent reads [`INSTALL.md`](INSTALL.md), copies the skill, agents, scripts
 and dashboard, fills `factory/checks.sh` with your project's real test, lint,
-typecheck and build commands, tailors the reviewers to your stack, creates the
-GitHub labels, and checks that `checks.sh` passes on `main`.
+typecheck and build commands, writes your project's additions for the agents to
+`factory/local/` and your config changes to `factory/config.local.json`, creates
+the GitHub labels, and checks that `checks.sh` passes on `main`.
 
 You need Claude Code 2.1.257 or later, `python3`, and an authenticated
 [`gh`](https://cli.github.com/) that can push to the repo.
@@ -33,7 +34,7 @@ issues labeled `factory`
 intake (opus) ─── NEEDS-INFO → asks the author on the issue, waits for a reply
         │         REJECT     → says why on the issue, removes the label
         ▼ ACCEPT, maybe rescoped; rates risk + surfaces
-route (script)    picks reviewers and models from config.json
+route (script)    picks reviewers and models from config.json + config.local.json
         ▼
 spec-writer (opus) → spec.md
         ▼
@@ -97,12 +98,15 @@ you a copy when you [sign up to my newsletter](https://zazencodes.com/newsletter
     approver.md               opus     APPROVE or ESCALATE
 factory/
   config.json                 concurrency, rounds, labels, routing, protected paths, prices
+  config.local.json           your changes to config.json (only the keys you change)
+  local/                      your project's additions for each agent (<agent>.md)
   checks.sh                   your repo's checks (the installer fills it in)
   bin/job                     the only writer of job.json; refuses illegal moves; merges
   bin/gate                    runs checks.sh in a job's worktree → round-N/checks.md
   bin/route                   risk + surfaces → the job's reviewers and models
   bin/statusline              Claude Code status line; saves limit usage → limits.json
   bin/resume-at               limits.json → when to resume after a limit (cron time)
+  bin/factory_config.py       loads config.json merged with config.local.json
   dashboard.html              the board
 examples/jobs/                finished jobs from a real run
 INSTALL.md                    instructions for the installing agent
