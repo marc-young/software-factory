@@ -1,6 +1,7 @@
 """Smoke tests for factory/bin/job's offline commands."""
 
 import json
+import subprocess
 import unittest
 from pathlib import Path
 
@@ -152,6 +153,99 @@ class QueueWorktreeCleanupTest(FactoryTreeTest):
         listed = self.git("worktree", "list", "--porcelain").stdout
         self.assertNotIn("001-fixture", listed)
         self.assertEqual(self.git("branch", "--list", "factory/001-fixture").stdout, "")
+
+
+class MergeGateTest(FactoryTreeTest):
+    """`job merge` skips the merge gate only when syncing with the base changes nothing."""
+
+    def setUp(self):
+        super().setUp()
+        tmp = self.factory.parent
+        self.origin = tmp / "origin.git"
+        self.ran = tmp / "checks-ran.txt"
+        self.init_repo()
+        self.git("branch", "-M", "main")
+        self.git("config", "user.name", "t")
+        self.git("config", "user.email", "t@t")
+        self.git("config", "commit.gpgsign", "false")
+        self.git("init", "-q", "--bare", str(self.origin))
+        self.git("remote", "add", "origin", str(self.origin))
+        self.git("push", "-q", "origin", "main")
+        (self.factory / "checks.sh").write_text(f"echo ran >> '{self.ran.as_posix()}'\n", encoding="utf-8")
+
+        self.make_job("001-fixture", stage="merging", round=1)
+        job = self.read_job("001-fixture")
+        job["pr"] = 5
+        (self.jobs / "001-fixture" / "job.json").write_text(json.dumps(job, indent=2) + "\n", encoding="utf-8")
+        self.worktree = Path(job["worktree"])
+        self.git("worktree", "add", "-q", "-b", "factory/001-fixture", str(self.worktree), "main")
+        (self.worktree / "app.py").write_text("print('hi')\n", encoding="utf-8")
+        self.wt_git("add", "app.py")
+        self.wt_git("commit", "-q", "-m", "add app")
+        self.wt_git("push", "-q", "origin", "factory/001-fixture")
+        self.head = self.wt_git("rev-parse", "HEAD").stdout.strip()
+        self.round = self.jobs / "001-fixture" / "round-1"
+        self.round.mkdir()
+        self.fake_open_pr()
+
+    def wt_git(self, *args):
+        return subprocess.run(["git", *args], cwd=self.worktree, capture_output=True, text=True, check=True)
+
+    def fake_open_pr(self):
+        """A stand-in `gh`: PR 5 is an open, non-draft PR until `pr merge` merges it."""
+        script = self.factory.parent / "gh.py"
+        flag = (self.factory.parent / "pr-merged").as_posix()
+        script.write_text(
+            "import json, os, sys\n"
+            "args = sys.argv[1:]\n"
+            "if args[:2] == ['pr', 'view'] and args[-1] == 'state':\n"
+            f"    print(json.dumps({{'state': 'MERGED' if os.path.exists({flag!r}) else 'OPEN'}}))\n"
+            "elif args[:2] == ['pr', 'view'] and args[-1] == 'isDraft':\n"
+            "    print(json.dumps({'isDraft': False}))\n"
+            "elif args[:2] == ['pr', 'merge']:\n"
+            f"    open({flag!r}, 'w').close()\n"
+            "elif args[:2] != ['pr', 'ready']:\n"
+            "    sys.exit(f'fake gh: unexpected {args}')\n", encoding="utf-8")
+        self.env["FACTORY_GH"] = str(script)
+
+    def write_checks(self, commit, verdict="PASS"):
+        (self.round / "checks.md").write_text(f"GATE: {verdict}\nCOMMIT: {commit}\n\n## Summary\n- x\n",
+                                              encoding="utf-8")
+
+    def merge(self):
+        res = self.run_bin("job", "merge", "001-fixture")
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertEqual(self.read_job("001-fixture")["stage"], "merged", res.stdout + res.stderr)
+        return res
+
+    def test_noop_merge_with_passing_checks_skips_gate(self):
+        self.write_checks(self.head)
+        res = self.merge()
+        self.assertFalse(self.ran.exists(), "checks.sh ran")
+        self.assertFalse((self.round / "merge-checks.log").exists())
+        text = (self.round / "merge-checks.md").read_text(encoding="utf-8")
+        self.assertTrue(text.startswith(f"GATE: PASS\nCOMMIT: {self.head}\n\n## Summary\n"), text)
+        self.assertIn("skipped", text.split("## Summary\n", 1)[1].splitlines()[0])
+        self.assertIn("merge gate skipped", res.stdout)
+
+    def test_base_moved_runs_gate(self):
+        self.write_checks(self.head)
+        self.git("commit", "-q", "--allow-empty", "-m", "base moves")
+        self.git("push", "-q", "origin", "main")
+        self.merge()
+        self.assertTrue(self.ran.exists(), "checks.sh didn't run")
+        self.assertTrue((self.round / "merge-checks.log").exists())
+
+    def test_checks_for_older_commit_runs_gate(self):
+        self.write_checks(self.wt_git("rev-parse", "HEAD~1").stdout.strip())
+        self.merge()
+        self.assertTrue(self.ran.exists(), "checks.sh didn't run")
+
+    def test_merge_gate_always_runs_gate(self):
+        self.write_local_config({"merge_gate": "always"})
+        self.write_checks(self.head)
+        self.merge()
+        self.assertTrue(self.ran.exists(), "checks.sh didn't run")
 
 
 if __name__ == "__main__":
