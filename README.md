@@ -101,7 +101,7 @@ factory/
   config.local.json           your changes to config.json (only the keys you change)
   local/                      your project's additions for each agent (<agent>.md)
   checks.sh                   your repo's checks (the installer fills it in)
-  bin/job                     the only writer of job.json; refuses illegal moves; merges
+  bin/job                     the only writer of job.json; refuses illegal moves; merges; saves reviews (job review)
   bin/gate                    runs checks.sh in a job's worktree → round-N/checks.md
   bin/route                   risk + surfaces → the job's reviewers and models
   bin/statusline              Claude Code status line; saves limit usage → limits.json
