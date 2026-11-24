@@ -25,7 +25,7 @@ skim a job on the dashboard and read the detail only where it matters.
 | Spine | `factory/bin/job`, `gate`, `route` | Deterministic. `job` is the only writer of `job.json` and refuses illegal moves. |
 | Status line | `factory/bin/statusline` | Saves the 5-hour and weekly limit usage to `limits.json`, for the dashboard and `resume-at`. |
 | Resume time | `factory/bin/resume-at` | Reads `limits.json` and prints when to resume. The orchestrator books a one-shot `/factory run` in its own session at that time. |
-| Update | `factory/bin/update` | Merges a new software-factory version into the project on a `factory-update/<short-sha>` branch, using the files in `factory/manifest.txt` and the base commit in `factory/UPSTREAM`. Gate-protected files it prints as `manual` and leaves alone. `--check` files an update issue when upstream is newer. |
+| Update | `factory/bin/update` | Merges a new software-factory version into the project on a `factory-update/<short-sha>` branch, using the files in `factory/manifest.txt` and the base commit in `factory/UPSTREAM`. Gate-protected files it prints as `manual` and leaves alone. It prints the manual steps of the new entries in upstream's `CHANGELOG.md`, which stays upstream and is read from the fetched commit. `--check` files an update issue when upstream is newer; `--pr` pushes the branch and opens a PR for it. |
 | Checks | `factory/checks.sh` | The repo's test, lint, typecheck and build commands. The only repo-specific script. |
 | Exit | the PR | Every job ends as a PR that closes its issue. Merging it is the approval. |
 
@@ -128,6 +128,10 @@ can't be an exception without giving branches a way around the gate. So
 `update` never writes them: each one upstream changed prints `manual <path>`,
 and a human applies it in a direct PR to the base branch. The approver
 escalates any update that lists a `manual` file, naming the files to apply.
+Some changes need a step no file merge can make, such as a new allowlist
+entry. Upstream's `CHANGELOG.md` lists those as manual steps. It is never
+shipped: `update` reads it from the fetched commit and prints the steps of the
+entries that are new since the base, and the approver escalates on them too.
 
 **State is files, so runs resume.** Every fact the orchestrator needs is in
 `factory/jobs/`. If the session dies or compacts, a fresh `/factory run` reads

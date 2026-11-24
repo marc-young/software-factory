@@ -106,7 +106,7 @@ factory/
   bin/route                   risk + surfaces → the job's reviewers and models
   bin/statusline              Claude Code status line; saves limit usage → limits.json
   bin/resume-at               limits.json → when to resume after a limit (cron time)
-  bin/update                  merges a new software-factory version on a branch; --check files an update issue
+  bin/update                  merges a new software-factory version on a branch; --check files an update issue; --pr opens a PR
   bin/factory_config.py       loads config.json merged with config.local.json
   dashboard.html              the board
   manifest.txt                the shipped files
@@ -169,8 +169,10 @@ They come from a test run on a small private calculator repo, with
   and files an update issue when there is a newer version, which the factory
   builds like any job. Files the gate always protects (`.claude/settings.json`,
   `factory/config.json`) come out as `manual` and go to a human, who applies
-  them in a direct PR. Create `factory/update.off` to turn automatic updates
-  off.
+  them in a direct PR. The manual steps that upstream's `CHANGELOG.md` lists
+  for the new changes go to a human too. `CHANGELOG.md` stays upstream: the
+  update reads it from the fetched commit. Create `factory/update.off` to turn
+  automatic updates off.
 
 ## More from ZazenCodes
 
