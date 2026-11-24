@@ -111,6 +111,7 @@ factory/
   dashboard.html              the board
   manifest.txt                the shipped files
 examples/jobs/                finished jobs from a real run
+AGENTS.md                     how to work on this repo (dev server, fixtures)
 INSTALL.md                    instructions for the installing agent
 DESIGN.md                     how it works and why
 ```
