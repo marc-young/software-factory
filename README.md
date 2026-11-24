@@ -44,7 +44,7 @@ gate (script) ─FAIL──┤  factory/checks.sh; no reviewer runs on a failing
         ▼ PASS       │
 reviewers ─CHANGES───┘  code (haiku | sonnet), + ux & ui on UI changes, + security
         ▼ all PASS
-approver (opus) ── APPROVE  → sync with main, gate again, gh pr merge
+approver (opus) ── APPROVE  → sync with main, gate again if that changed it, gh pr merge
                 └─ ESCALATE → PR ready for you, issue labeled factory:needs-human
 ```
 

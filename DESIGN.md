@@ -39,7 +39,7 @@ spec-writer (opus) → spec.md
 builder            → commits; first round pushes + opens draft PR "Closes #<n>"
 gate (script)      → checks.sh; FAIL → builder gets the log, no reviewers spawned
 reviewers (routed) → parallel, WAIT FOR ALL; CHANGES → builder → gate → reviewers (max rounds)
-approver (opus)    → APPROVE: sync origin/main, gate, gh pr merge
+approver (opus)    → APPROVE: sync origin/main, gate if that changed it, gh pr merge
                      ESCALATE: PR ready, decision as PR comment, label factory:needs-human
 ```
 
@@ -89,7 +89,9 @@ A low-risk change with no UI runs one Haiku reviewer. Routing is visible in
 one file and changes without touching a prompt.
 
 **Scripts decide whether it works.** The gate runs `checks.sh` before any
-reviewer is spawned, and again after syncing with `main` before the merge.
+reviewer is spawned, and again after syncing with `main` before the merge,
+unless the sync changed nothing and the round's gate already passed that
+commit (`merge_gate: "always"` re-runs it anyway).
 A failing build goes straight back to the builder with the log. The gate runs
 the main checkout's copy of `checks.sh`, so a branch can't edit the checks it
 is judged by. It fails any branch that modifies or deletes a file under
@@ -108,7 +110,9 @@ they read the diff for correctness, scope, security, UX and visual fit.
 the main checkout was dirty or busy. v2 merges with `gh pr merge`, so branch
 protection, required checks and the PR history all apply, and your main
 checkout is never touched. Before merging, the branch is synced with `main` and
-gated again, because another job may have merged since it was tested.
+gated again, because another job may have merged since it was tested. When the
+sync changes nothing and the round's gate passed that exact commit, the gate is
+skipped and `merge-checks.md` says so; `merge_gate: "always"` restores the re-run.
 
 **You approve by merging.** The approver merges what it would merge itself and
 escalates the rest with a specific question. An escalated PR is ready for
