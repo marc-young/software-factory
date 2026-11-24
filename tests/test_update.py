@@ -13,6 +13,7 @@ from pathlib import Path
 from tests.factory_tree import REPO
 
 LINES = "".join(f"line {i}\n" for i in range(1, 11))
+SECRET_URL = "https://user:s3cret@example.invalid/sf.git"
 MANIFEST = "factory/manifest.txt\nfactory/bin/update\nfactory/bin/factory_config.py\nfactory/config.json\n"
 CHANGELOG_BASE = """# Changelog
 
@@ -146,60 +147,61 @@ class UpdateTest(unittest.TestCase):
         return base, new
 
     def test_statuses(self):
-        base = self.upstream({"a.md": "a\n", "b.md": "b\n", "c.md": LINES, "d.md": LINES, "e.md": "e\n",
-                              "gone.md": "gone\n", "edited.md": "edited\n"},
-                             MANIFEST + "a.md\nb.md\nc.md\nd.md\ne.md\ngone.md\nedited.md\n")
+        base = self.upstream({"factory/a.md": "a\n", "factory/b.md": "b\n", "factory/c.md": LINES,
+                              "factory/d.md": LINES, "factory/e.md": "e\n", "factory/gone.md": "gone\n",
+                              "factory/edited.md": "edited\n"},
+                             MANIFEST + "".join(f"factory/{name}.md\n" for name in "a b c d e gone edited".split()))
         self.install(base)
-        self.proj.write("c.md", LINES.replace("line 9", "project 9"))
-        self.proj.write("d.md", LINES.replace("line 2", "project 2"))
-        self.proj.write("edited.md", "edited here\n")
+        self.proj.write("factory/c.md", LINES.replace("line 9", "project 9"))
+        self.proj.write("factory/d.md", LINES.replace("line 2", "project 2"))
+        self.proj.write("factory/edited.md", "edited here\n")
         self.proj.commit()
-        new = self.upstream({"b.md": "b2\n", "c.md": LINES.replace("line 1\n", "upstream 1\n"),
-                             "d.md": LINES.replace("line 2", "upstream 2"), "new.md": "new\n",
-                             "gone.md": None, "edited.md": None},
-                            MANIFEST + "a.md\nb.md\nc.md\nd.md\ne.md\nnew.md\n")
+        new = self.upstream({"factory/b.md": "b2\n", "factory/c.md": LINES.replace("line 1\n", "upstream 1\n"),
+                             "factory/d.md": LINES.replace("line 2", "upstream 2"), "factory/new.md": "new\n",
+                             "factory/gone.md": None, "factory/edited.md": None},
+                            MANIFEST + "".join(f"factory/{name}.md\n" for name in "a b c d e new".split()))
         res = self.update()
         short = new[:7]
         self.assertEqual(res.returncode, 1, res.stderr)
         self.assertEqual(res.stdout.splitlines(), [
-            "updated factory/manifest.txt", "updated b.md", "merged c.md", "conflict d.md", "added new.md",
-            "deleted gone.md", "kept edited.md",
+            "updated factory/manifest.txt", "updated factory/b.md", "merged factory/c.md", "conflict factory/d.md",
+            "added factory/new.md", "deleted factory/gone.md", "kept factory/edited.md",
             f"committed on branch factory-update/{short}; review it, resolve any conflicts there, then merge it"])
-        self.assertEqual(self.proj.read("b.md"), "b2\n")
-        self.assertEqual(self.proj.read("c.md"),
+        self.assertEqual(self.proj.read("factory/b.md"), "b2\n")
+        self.assertEqual(self.proj.read("factory/c.md"),
                          LINES.replace("line 1\n", "upstream 1\n").replace("line 9", "project 9"))
-        self.assertIn("<<<<<<<", self.proj.read("d.md"))
-        self.assertEqual(self.proj.read("new.md"), "new\n")
-        self.assertFalse((self.proj.path / "gone.md").exists())
-        self.assertEqual(self.proj.read("edited.md"), "edited here\n")
+        self.assertIn("<<<<<<<", self.proj.read("factory/d.md"))
+        self.assertEqual(self.proj.read("factory/new.md"), "new\n")
+        self.assertFalse((self.proj.path / "factory/gone.md").exists())
+        self.assertEqual(self.proj.read("factory/edited.md"), "edited here\n")
         self.assertEqual(self.proj.read("factory/UPSTREAM"), new + "\n")
         self.assertEqual(self.proj.git("log", "-1", "--format=%s").strip(), f"Update factory to {short}")
         self.assert_clean_on(short)
         self.assertEqual(self.proj.git("show", "HEAD:factory/UPSTREAM"), new + "\n")
 
     def test_clean_merge_exits_0(self):
-        _, new = self.base_and_new({"a.md": "a\n"}, {"a.md": "a2\n"})
+        _, new = self.base_and_new({"factory/a.md": "a\n"}, {"factory/a.md": "a2\n"})
         res = self.update()
         self.assertEqual(res.returncode, 0, res.stderr)
-        self.assertIn("updated a.md", res.stdout.splitlines())
+        self.assertIn("updated factory/a.md", res.stdout.splitlines())
         self.assert_clean_on(new[:7])
 
     def test_dirty_tree_refused(self):
-        self.base_and_new({"a.md": "a\n"}, {"a.md": "a2\n"})
-        self.proj.write("a.md", "dirty\n")
+        self.base_and_new({"factory/a.md": "a\n"}, {"factory/a.md": "a2\n"})
+        self.proj.write("factory/a.md", "dirty\n")
         before = self.branches()
         res = self.update()
         self.assertNotEqual(res.returncode, 0)
         self.assertIn("working tree has changes", res.stderr)
         self.assertEqual(len(res.stderr.splitlines()), 1)
         self.assertEqual(self.branches(), before)
-        self.assertEqual(self.proj.read("a.md"), "dirty\n")
-        self.assertEqual(self.proj.git("status", "--porcelain"), " M a.md\n")
+        self.assertEqual(self.proj.read("factory/a.md"), "dirty\n")
+        self.assertEqual(self.proj.git("status", "--porcelain"), " M factory/a.md\n")
 
     def test_no_upstream_file_needs_base(self):
-        base = self.upstream({"a.md": "a\n"}, MANIFEST + "a.md\n")
+        base = self.upstream({"factory/a.md": "a\n"}, MANIFEST + "factory/a.md\n")
         self.install(base, upstream_file=False)
-        new = self.upstream({"a.md": "a2\n"})
+        new = self.upstream({"factory/a.md": "a2\n"})
         before = self.branches()
         res = self.update()
         self.assertNotEqual(res.returncode, 0)
@@ -207,35 +209,35 @@ class UpdateTest(unittest.TestCase):
         self.assertEqual(self.branches(), before)
         res = self.update("--base", base)
         self.assertEqual(res.returncode, 0, res.stderr)
-        self.assertIn("updated a.md", res.stdout.splitlines())
+        self.assertIn("updated factory/a.md", res.stdout.splitlines())
         self.assertEqual(self.proj.read("factory/UPSTREAM"), new + "\n")
         self.assert_clean_on(new[:7])
 
     def test_leading_dash_refused(self):
-        self.base_and_new({"a.md": "a\n"}, {"a.md": "a2\n"})
+        self.base_and_new({"factory/a.md": "a\n"}, {"factory/a.md": "a2\n"})
         for arg in ("--ref=-x", "--base=-x", "--from=-x"):
             res = self.update(arg)
             self.assertNotEqual(res.returncode, 0)
             self.assertIn("must not start with '-'", res.stderr)
 
     def test_no_manifest_at_base_deletes_nothing(self):
-        base = self.upstream({"a.md": "a\n", "old.md": "old\n"})
+        base = self.upstream({"factory/a.md": "a\n", "factory/old.md": "old\n"})
         self.install(base)
-        new = self.upstream({"a.md": "a2\n"}, MANIFEST + "a.md\n")
+        new = self.upstream({"factory/a.md": "a2\n"}, MANIFEST + "factory/a.md\n")
         res = self.update()
         self.assertEqual(res.returncode, 0, res.stderr)
         self.assertIn(f"no manifest at base {base[:7]}; no files deleted", res.stdout.splitlines())
         self.assertFalse([line for line in res.stdout.splitlines() if line.startswith("deleted ")])
-        self.assertTrue((self.proj.path / "old.md").exists())
+        self.assertTrue((self.proj.path / "factory/old.md").exists())
         self.assertIn("added factory/manifest.txt", res.stdout.splitlines())
         self.assert_clean_on(new[:7])
 
     def assert_manifest_refused(self, entry):
-        self.base_and_new({"a.md": "a\n"}, {"factory/checks.sh": "echo hacked\n"}, MANIFEST + entry + "\n")
+        self.base_and_new({"factory/a.md": "a\n"}, {"factory/checks.sh": "echo hacked\n"}, MANIFEST + entry + "\n")
         before = self.branches()
         res = self.update()
-        self.assertNotEqual(res.returncode, 0)
-        self.assertIn("refusing manifest entry", res.stderr)
+        self.assertEqual(res.returncode, 2, res.stderr)
+        self.assertIn(f"refusing manifest entry {entry!r}", res.stderr)
         self.assertEqual(self.branches(), before)
         self.assertEqual(self.proj.git("status", "--porcelain"), "")
 
@@ -248,8 +250,52 @@ class UpdateTest(unittest.TestCase):
     def test_project_owned_entry_refused_case_insensitively(self):
         self.assert_manifest_refused("Factory/Checks.sh")
 
+    def test_short_name_entry_refused(self):
+        self.assert_manifest_refused("factory/CONFIG~1.JSO")
+
+    def test_short_name_folder_entry_refused(self):
+        self.assert_manifest_refused("factory/x~2/y.md")
+
+    def test_root_level_entry_refused(self):
+        self.assert_manifest_refused("README.md")
+
+    def test_entry_outside_factory_and_claude_refused(self):
+        self.assert_manifest_refused("docs/x.md")
+
+    def test_root_level_base_entry_skipped(self):
+        _, new = self.base_and_new({"factory/a.md": "a\n", "README.md": "upstream\n"}, {"factory/a.md": "a2\n"},
+                                   MANIFEST + "factory/a.md\n")
+        res = self.update()
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertIn("update: skipping base manifest entry 'README.md': it is outside .claude/ and factory/",
+                      res.stderr.splitlines())
+        self.assertNotIn("deleted README.md", res.stdout.splitlines())
+        self.assertEqual(self.proj.read("README.md"), "project\n")
+        self.assert_clean_on(new[:7])
+
+    def test_non_hex_base_refused(self):
+        self.base_and_new({"factory/a.md": "a\n"}, {"factory/a.md": "a2\n"})
+        before = self.branches()
+        for value in ("xyz1234", "abc12", "a" * 41):
+            res = self.update("--base", value)
+            self.assertEqual(res.returncode, 2, res.stderr)
+            self.assertEqual(res.stderr.splitlines(), ["update: --base must be a 7 to 40 character hex commit SHA"])
+        self.assertEqual(self.branches(), before)
+        self.assertFalse((self.proj.path / ".git" / "FETCH_HEAD").exists())
+
+    def test_non_hex_upstream_file_refused(self):
+        self.base_and_new({"factory/a.md": "a\n"}, {"factory/a.md": "a2\n"})
+        self.proj.write("factory/UPSTREAM", "main\n")
+        self.proj.commit()
+        before = self.branches()
+        res = self.update()
+        self.assertEqual(res.returncode, 2, res.stderr)
+        self.assertEqual(res.stderr.splitlines(),
+                         ["update: factory/UPSTREAM must hold a 7 to 40 character hex commit SHA"])
+        self.assertEqual(self.branches(), before)
+
     def test_already_up_to_date(self):
-        base = self.upstream({"a.md": "a\n"}, MANIFEST + "a.md\n")
+        base = self.upstream({"factory/a.md": "a\n"}, MANIFEST + "factory/a.md\n")
         self.install(base)
         before = self.branches()
         res = self.update()
@@ -258,46 +304,46 @@ class UpdateTest(unittest.TestCase):
         self.assertEqual(self.branches(), before)
 
     def test_existing_branch_refused(self):
-        _, new = self.base_and_new({"a.md": "a\n"}, {"a.md": "a2\n"})
+        _, new = self.base_and_new({"factory/a.md": "a\n"}, {"factory/a.md": "a2\n"})
         self.proj.git("branch", f"factory-update/{new[:7]}")
         res = self.update()
         self.assertNotEqual(res.returncode, 0)
         self.assertIn("already exists", res.stderr)
-        self.assertEqual(self.proj.read("a.md"), "a\n")
+        self.assertEqual(self.proj.read("factory/a.md"), "a\n")
 
     def test_crlf_working_copy_merges(self):
-        base = self.upstream({"c.md": LINES}, MANIFEST + "c.md\n")
+        base = self.upstream({"factory/c.md": LINES}, MANIFEST + "factory/c.md\n")
         self.install(base, autocrlf="true", newline="\r\n")
-        self.assertIn(b"\r\n", (self.proj.path / "c.md").read_bytes())
-        self.proj.write("c.md", LINES.replace("line 9", "project 9"), "\r\n")
+        self.assertIn(b"\r\n", (self.proj.path / "factory/c.md").read_bytes())
+        self.proj.write("factory/c.md", LINES.replace("line 9", "project 9"), "\r\n")
         self.proj.commit()
-        new = self.upstream({"c.md": LINES.replace("line 1\n", "upstream 1\n")})
+        new = self.upstream({"factory/c.md": LINES.replace("line 1\n", "upstream 1\n")})
         res = self.update()
         self.assertEqual(res.returncode, 0, res.stderr)
-        self.assertIn("merged c.md", res.stdout.splitlines())
+        self.assertIn("merged factory/c.md", res.stdout.splitlines())
         self.assertEqual(self.proj.git("diff", "HEAD"), "")
         expected = LINES.replace("line 1\n", "upstream 1\n").replace("line 9", "project 9")
-        self.assertEqual((self.proj.path / "c.md").read_bytes(), expected.replace("\n", "\r\n").encode())
-        self.assertEqual(self.proj.git("show", "HEAD:c.md"), expected)
+        self.assertEqual((self.proj.path / "factory/c.md").read_bytes(), expected.replace("\n", "\r\n").encode())
+        self.assertEqual(self.proj.git("show", "HEAD:factory/c.md"), expected)
         self.assert_clean_on(new[:7])
 
     def test_gate_protected_change_is_manual(self):
-        base, new = self.base_and_new({"a.md": "a\n", ".claude/settings.json": "{}\n"},
-                                      {"a.md": "a2\n", ".claude/settings.json": '{"new": 1}\n',
+        base, new = self.base_and_new({"factory/a.md": "a\n", ".claude/settings.json": "{}\n"},
+                                      {"factory/a.md": "a2\n", ".claude/settings.json": '{"new": 1}\n',
                                        "factory/config.json": '{"labels": {"queue": "factory"}}\n',
                                        "factory/bin/job": "job 2\n"},
-                                      MANIFEST + "a.md\n.claude/settings.json\nfactory/bin/job\n")
+                                      MANIFEST + "factory/a.md\n.claude/settings.json\nfactory/bin/job\n")
         config = self.proj.read("factory/config.json")
         res = self.update()
         self.assertEqual(res.returncode, 0, res.stderr)
         lines = res.stdout.splitlines()
-        for line in ("manual factory/config.json", "manual .claude/settings.json", "updated a.md",
+        for line in ("manual factory/config.json", "manual .claude/settings.json", "updated factory/a.md",
                      "added factory/bin/job"):
             self.assertIn(line, lines)
         self.assertIn("direct PR to the base branch", lines[-1])
         self.assertEqual(self.proj.read("factory/config.json"), config)
         self.assertEqual(self.proj.read(".claude/settings.json"), "{}\n")
-        self.assertEqual(self.proj.read("a.md"), "a2\n")
+        self.assertEqual(self.proj.read("factory/a.md"), "a2\n")
         self.assertEqual(self.proj.read("factory/UPSTREAM"), new + "\n")
         changed = self.proj.git("diff", "HEAD~1", "--name-only").split()
         self.assertNotIn("factory/config.json", changed)
@@ -317,7 +363,7 @@ class UpdateTest(unittest.TestCase):
         self.assertEqual(self.proj.read("factory/UPSTREAM"), new + "\n")
 
     def test_unchanged_gate_protected_file_not_manual(self):
-        self.base_and_new({"a.md": "a\n", ".claude/settings.json": "{}\n"}, {"a.md": "a2\n"})
+        self.base_and_new({"factory/a.md": "a\n", ".claude/settings.json": "{}\n"}, {"factory/a.md": "a2\n"})
         self.proj.write(".claude/settings.json", '{"project": 1}\n')
         self.proj.commit()
         res = self.update()
@@ -327,8 +373,8 @@ class UpdateTest(unittest.TestCase):
         self.assertEqual(self.proj.read(".claude/settings.json"), '{"project": 1}\n')
 
     def test_dropped_gate_protected_file_not_deleted(self):
-        _, new = self.base_and_new({"a.md": "a\n", ".claude/settings.json": "{}\n"},
-                                   {".claude/settings.json": None}, MANIFEST + "a.md\n")
+        _, new = self.base_and_new({"factory/a.md": "a\n", ".claude/settings.json": "{}\n"},
+                                   {".claude/settings.json": None}, MANIFEST + "factory/a.md\n")
         res = self.update()
         self.assertEqual(res.returncode, 0, res.stderr)
         self.assertIn("manual .claude/settings.json", res.stdout.splitlines())
@@ -337,23 +383,25 @@ class UpdateTest(unittest.TestCase):
         self.assert_clean_on(new[:7])
 
     def test_executable_bit_follows_upstream(self):
-        base = self.upstream({"tool": "#!/bin/sh\n"}, MANIFEST + "tool\n")
+        base = self.upstream({"factory/tool": "#!/bin/sh\n"}, MANIFEST + "factory/tool\n")
         self.install(base)
-        self.up.write("tool", "#!/bin/sh\necho hi\n")
-        self.up.git("add", "tool")
-        self.up.git("update-index", "--chmod=+x", "tool")
+        self.up.write("factory/tool", "#!/bin/sh\necho hi\n")
+        self.up.git("add", "factory/tool")
+        self.up.git("update-index", "--chmod=+x", "factory/tool")
         self.up.git("commit", "-q", "-m", "exec")
         res = self.update()
         self.assertEqual(res.returncode, 0, res.stderr)
-        self.assertIn("updated tool", res.stdout.splitlines())
-        self.assertTrue(self.proj.git("ls-files", "-s", "tool").startswith("100755 "))
+        self.assertIn("updated factory/tool", res.stdout.splitlines())
+        self.assertTrue(self.proj.git("ls-files", "-s", "factory/tool").startswith("100755 "))
 
     def check(self, open_issues=()):
         """Run `update --check` with a FACTORY_GH stub. Returns (result, [{args, stdin}] for each gh call)."""
         return self.with_gh(open_issues, "--check")
 
-    def with_gh(self, open_issues, *args):
-        """Run `update *args` with a FACTORY_GH stub. Returns (result, [{args, stdin}] for each gh call)."""
+    def with_gh(self, open_issues, *args, url=None):
+        """Run `update *args --from <url, default: the upstream's path>` with a FACTORY_GH stub.
+
+        Returns (result, [{args, stdin}] for each gh call)."""
         calls = self.tmp / "gh-calls.jsonl"
         script = self.tmp / "gh.py"
         script.write_text(
@@ -371,7 +419,7 @@ class UpdateTest(unittest.TestCase):
             "else:\n"
             "    sys.exit(f'fake gh: unexpected {args}')\n", encoding="utf-8")
         res = subprocess.run([sys.executable, str(self.proj.path / "factory" / "bin" / "update"), *args,
-                              "--from", str(self.up.path)], capture_output=True, text=True, encoding="utf-8",
+                              "--from", url or str(self.up.path)], capture_output=True, text=True, encoding="utf-8",
                              cwd=self.tmp, env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1", FACTORY_GH=str(script)))
         lines = calls.read_text(encoding="utf-8").splitlines() if calls.exists() else []
         return res, [json.loads(line) for line in lines]
@@ -381,7 +429,7 @@ class UpdateTest(unittest.TestCase):
                 self.proj.git("status", "--porcelain"))
 
     def test_check_up_to_date(self):
-        base = self.upstream({"a.md": "a\n"}, MANIFEST + "a.md\n")
+        base = self.upstream({"factory/a.md": "a\n"}, MANIFEST + "factory/a.md\n")
         self.install(base)
         res, calls = self.check()
         self.assertEqual(res.returncode, 0, res.stderr)
@@ -389,17 +437,17 @@ class UpdateTest(unittest.TestCase):
         self.assertEqual(calls, [])
 
     def test_check_files_issue(self):
-        base, _ = self.base_and_new({"a.md": "a\n"}, {"a.md": "a2\n"})
+        base, _ = self.base_and_new({"factory/a.md": "a\n"}, {"factory/a.md": "a2\n"})
         self.upstream({"factory/config.json": '{"labels": {"queue": "factory"}}\n'})
-        self.up.write("b.md", "b\n")
+        self.up.write("factory/b.md", "b\n")
         second = self.up.commit("Add b.md")
-        self.proj.write("a.md", "uncommitted\n")
+        self.proj.write("factory/a.md", "uncommitted\n")
         before = self.snapshot()
         res, calls = self.check([{"number": 3, "title": "Something else"}])
         self.assertEqual(res.returncode, 0, res.stderr)
         self.assertIn("https://github.com/o/r/issues/99", res.stdout)
         self.assertEqual(self.snapshot(), before)
-        self.assertEqual(self.proj.read("a.md"), "uncommitted\n")
+        self.assertEqual(self.proj.read("factory/a.md"), "uncommitted\n")
         creates = [c for c in calls if c["args"][:2] == ["issue", "create"]]
         self.assertEqual(len(creates), 1)
         self.assertEqual(creates[0]["args"], ["issue", "create", "--title", "Update the factory from software-factory",
@@ -420,22 +468,22 @@ class UpdateTest(unittest.TestCase):
             self.assertIn(arg, listing[0]["args"])
 
     def test_check_no_manual_files(self):
-        self.base_and_new({"a.md": "a\n"}, {"a.md": "a2\n"})
+        self.base_and_new({"factory/a.md": "a\n"}, {"factory/a.md": "a2\n"})
         res, calls = self.check()
         self.assertEqual(res.returncode, 0, res.stderr)
         self.assertIn("None: upstream changed no gate-protected file.", calls[-1]["stdin"])
 
     def test_check_issue_already_open(self):
-        self.base_and_new({"a.md": "a\n"}, {"a.md": "a2\n"})
+        self.base_and_new({"factory/a.md": "a\n"}, {"factory/a.md": "a2\n"})
         res, calls = self.check([{"number": 7, "title": "Update the factory from software-factory"}])
         self.assertEqual(res.returncode, 0, res.stderr)
         self.assertIn("#7", res.stdout)
         self.assertFalse([c for c in calls if c["args"][:2] == ["issue", "create"]])
 
     def test_check_commit_text_is_data(self):
-        self.base_and_new({"a.md": "a\n"}, {"a.md": "a2\n"})
+        self.base_and_new({"factory/a.md": "a\n"}, {"factory/a.md": "a2\n"})
         subject = '$(touch pwned) "quoted" `x`'
-        self.up.write("b.md", "b\n")
+        self.up.write("factory/b.md", "b\n")
         self.up.commit(subject)
         res, calls = self.check()
         self.assertEqual(res.returncode, 0, res.stderr)
@@ -443,8 +491,49 @@ class UpdateTest(unittest.TestCase):
         for where in (self.tmp, self.proj.path, self.up.path, REPO):
             self.assertFalse((where / "pwned").exists(), where)
 
+    def test_check_fence_longer_than_backtick_run(self):
+        self.base_and_new({"factory/a.md": "a\n"}, {"factory/a.md": "a2\n"})
+        subject = "Quote ``` and `` in a subject"
+        self.up.write("factory/b.md", "b\n")
+        self.up.commit(subject)
+        res, calls = self.check()
+        self.assertEqual(res.returncode, 0, res.stderr)
+        lines = calls[-1]["stdin"].splitlines()
+        start = lines.index("## Upstream commits") + 2
+        fence = lines[start]
+        self.assertEqual(fence, "````")
+        self.assertIn(fence, lines[start + 1:])
+        self.assertEqual(lines[start + 1].split(" ", 1)[1], subject)  # newest commit first
+
+    def test_check_redacts_credentials(self):
+        self.base_and_new({"factory/a.md": "a\n"}, {"factory/a.md": "a2\n"})
+        self.proj.git("config", f"url.{self.up.path.as_posix()}.insteadOf", SECRET_URL)
+        res, calls = self.with_gh((), "--check", url=SECRET_URL)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        body = calls[-1]["stdin"]
+        self.assertIn("https://example.invalid/sf.git", body)
+        for text in (res.stdout, res.stderr, body):
+            self.assertNotIn("s3cret", text)
+            self.assertNotIn("user:", text)
+
+    def test_missing_base_redacts_credentials(self):
+        self.base_and_new({"factory/a.md": "a\n"}, {"factory/a.md": "a2\n"})
+        self.proj.git("config", f"url.{self.up.path.as_posix()}.insteadOf", SECRET_URL)
+        res, _ = self.with_gh((), "--check", "--base", "0" * 40, url=SECRET_URL)
+        self.assertEqual(res.returncode, 2, res.stderr)
+        self.assertIn(f"base commit {'0' * 40} not found in https://example.invalid/sf.git", res.stderr)
+        self.assertNotIn("s3cret", res.stderr)
+
+    def test_git_failure_redacts_credentials(self):
+        self.base_and_new({"factory/a.md": "a\n"}, {"factory/a.md": "a2\n"})
+        self.proj.git("config", f"url.{(self.tmp / 'missing').as_posix()}.insteadOf", SECRET_URL)
+        res, _ = self.with_gh((), "--check", url=SECRET_URL)
+        self.assertEqual(res.returncode, 2, res.stderr)
+        self.assertIn("`git fetch -q --no-tags https://example.invalid/sf.git main` failed", res.stderr)
+        self.assertNotIn("s3cret", res.stderr)
+
     def test_check_gh_failure_exits_2(self):
-        self.base_and_new({"a.md": "a\n"}, {"a.md": "a2\n"})
+        self.base_and_new({"factory/a.md": "a\n"}, {"factory/a.md": "a2\n"})
         script = self.tmp / "gh.py"
         script.write_text("import sys\nsys.exit('boom')\n", encoding="utf-8")
         res = subprocess.run([sys.executable, str(self.proj.path / "factory" / "bin" / "update"), "--check",
@@ -455,10 +544,10 @@ class UpdateTest(unittest.TestCase):
 
     def changelog_update(self, base_log, new_log):
         """Base with `base_log` as CHANGELOG.md (None: none), install, new with `new_log`. Returns new."""
-        base = self.upstream({"a.md": "a\n", **({"CHANGELOG.md": base_log} if base_log else {})},
-                             MANIFEST + "a.md\n")
+        base = self.upstream({"factory/a.md": "a\n", **({"CHANGELOG.md": base_log} if base_log else {})},
+                             MANIFEST + "factory/a.md\n")
         self.install(base)
-        files = {"a.md": "a2\n"}
+        files = {"factory/a.md": "a2\n"}
         if new_log:
             files["CHANGELOG.md"] = new_log
         elif base_log:
@@ -519,7 +608,7 @@ class UpdateTest(unittest.TestCase):
         self.assertNotIn("## Conflicts", body)
 
     def test_check_body_no_manual_steps(self):
-        self.base_and_new({"a.md": "a\n"}, {"a.md": "a2\n"})
+        self.base_and_new({"factory/a.md": "a\n"}, {"factory/a.md": "a2\n"})
         res, calls = self.check()
         self.assertEqual(res.returncode, 0, res.stderr)
         body = calls[-1]["stdin"]
@@ -572,24 +661,24 @@ class UpdateTest(unittest.TestCase):
         self.assert_clean_on(new[:7])
 
     def test_pr_conflict_still_opens_pr(self):
-        base = self.upstream({"d.md": LINES}, MANIFEST + "d.md\n")
+        base = self.upstream({"factory/d.md": LINES}, MANIFEST + "factory/d.md\n")
         self.install(base)
-        self.proj.write("d.md", LINES.replace("line 2", "project 2"))
+        self.proj.write("factory/d.md", LINES.replace("line 2", "project 2"))
         self.proj.commit()
-        new = self.upstream({"d.md": LINES.replace("line 2", "upstream 2")})
+        new = self.upstream({"factory/d.md": LINES.replace("line 2", "upstream 2")})
         bare = self.origin()
         res, calls = self.with_gh((), "--pr")
         self.assertEqual(res.returncode, 1, res.stderr)
-        self.assertIn("conflict d.md", res.stdout.splitlines())
+        self.assertIn("conflict factory/d.md", res.stdout.splitlines())
         self.assertEqual(len(self.origin_refs(bare)), 1)
         self.assertEqual(calls[0]["args"][:2], ["pr", "create"])
         self.assertIn("## Conflicts\n", calls[0]["stdin"])
-        self.assertIn("- `d.md`", calls[0]["stdin"])
+        self.assertIn("- `factory/d.md`", calls[0]["stdin"])
         self.assertIn("## Manual steps\n\nNone:", calls[0]["stdin"])
         self.assert_clean_on(new[:7])
 
     def test_pr_with_check_is_usage_error(self):
-        self.base_and_new({"a.md": "a\n"}, {"a.md": "a2\n"})
+        self.base_and_new({"factory/a.md": "a\n"}, {"factory/a.md": "a2\n"})
         before = self.snapshot()
         res, calls = self.with_gh((), "--pr", "--check")
         self.assertEqual(res.returncode, 2)
@@ -598,7 +687,7 @@ class UpdateTest(unittest.TestCase):
         self.assertEqual(self.snapshot(), before)
 
     def test_pr_detached_head_refused(self):
-        self.base_and_new({"a.md": "a\n"}, {"a.md": "a2\n"})
+        self.base_and_new({"factory/a.md": "a\n"}, {"factory/a.md": "a2\n"})
         self.proj.git("checkout", "-q", "--detach")
         before = self.branches()
         res, calls = self.with_gh((), "--pr")
