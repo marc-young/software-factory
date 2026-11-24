@@ -162,7 +162,7 @@
   .chip.bad { border: 1px solid var(--human); color: var(--human); }
   .mchips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 8px; }
   .mchip {
-    font-family: var(--mono); font-size: 10px; color: var(--muted);
+    font-family: var(--mono); font-size: 10.5px; color: var(--muted);
     padding: 2px 6px; border-radius: 4px; border: 1px solid var(--line);
   }
   .hint {
@@ -251,6 +251,7 @@
   .verdict.warn { color: var(--changes); background: color-mix(in srgb, var(--changes) 16%, transparent); }
   .verdict.stop { color: var(--human); background: color-mix(in srgb, var(--human) 16%, transparent); }
   .note { color: var(--faint); font-size: 13px; }
+  .note.stop { color: var(--human); }
   .md .summary {
     background: var(--card); border: 1px solid var(--line); border-radius: 8px;
     padding: 12px 16px 4px; margin: 0 0 22px;
@@ -649,7 +650,7 @@ function renderMetricTotals() {
 
 function metricsDoc(job) {
   const out = ['<h1>Metrics</h1>']
-  if (job.metrics_error) out.push(`<p class="note">factory/metrics.sh failed: ${esc(job.metrics_error)}</p>`)
+  if (job.metrics_error) out.push(`<p class="note stop">factory/metrics.sh failed: ${esc(job.metrics_error)}</p>`)
   const table = (rows) => `<table class="metrics"><tbody>${rows.map(([k, v]) => `<tr><td>${esc(k)}</td><td>${esc(v)}</td></tr>`).join('')}</tbody></table>`
   for (const g of groupsOf(job)) {
     out.push(`<h2>${esc(g.name)}</h2>`)
