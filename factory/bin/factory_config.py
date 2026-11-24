@@ -38,7 +38,8 @@ def _fail(msg):
 
 
 def load(factory_dir):
-    """config.json, merged with config.local.json if it exists. Exits 1 unless protected_paths is a list of strings."""
+    """config.json, merged with config.local.json if it exists. Exits 1 unless protected_paths is a list of strings
+    and merge_gate, if set, is "changed" or "always"."""
     factory_dir = Path(factory_dir)
     config = _read(factory_dir / "config.json")
     local_path = factory_dir / "config.local.json"
@@ -53,4 +54,6 @@ def load(factory_dir):
     for item in paths:
         if not isinstance(item, str):
             _fail(f"protected_paths must be a list of strings, not a list holding {type(item).__name__}")
+    if config.get("merge_gate", "changed") not in ("changed", "always"):
+        _fail(f'merge_gate must be "changed" or "always", not {json.dumps(config["merge_gate"])}')
     return config

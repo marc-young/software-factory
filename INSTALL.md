@@ -158,6 +158,8 @@ if there is at least one:
 - `ports`: move `base` if the project already uses ports 5100–5199.
 - `protected_paths`: extra paths no job should ever change.
 - `concurrency`: only if the user asks.
+- `merge_gate`: `"always"` re-runs the gate before every merge; the default,
+  `"changed"`, re-runs it only when syncing with the base changed the branch.
 
 ```json
 {

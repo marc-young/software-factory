@@ -96,6 +96,20 @@ class LoadTest(FactoryTreeTest):
                 shutil.rmtree(self.jobs / "001-fixture", ignore_errors=True)
                 self.assert_route_fails_cleanly("protected_paths")
 
+    def test_merge_gate_absent_changed_or_always_loads(self):
+        self.assertNotIn("merge_gate", factory_config.load(self.factory))
+        for value in ("changed", "always"):
+            with self.subTest(value=value):
+                self.write_local_config({"merge_gate": value})
+                self.assertEqual(factory_config.load(self.factory)["merge_gate"], value)
+
+    def test_unknown_merge_gate_fails_cleanly(self):
+        for value in ("never", None, 1):
+            with self.subTest(value=value):
+                self.write_local_config({"merge_gate": value})
+                shutil.rmtree(self.jobs / "001-fixture", ignore_errors=True)
+                self.assert_route_fails_cleanly("merge_gate")
+
     def test_gate_fails_cleanly_on_null_protected_paths(self):
         self.write_local_config({"protected_paths": None})
         self.make_job("001-fixture", stage="gate", round=1)
