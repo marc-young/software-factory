@@ -64,7 +64,8 @@ file: an update overwrites them.
   the agents in `.claude/agents/`, `factory/config.json`, `factory/bin/*`,
   `factory/dashboard.html` and `factory/manifest.txt`, the list of them.
 - **Project-owned** (an update never touches them): `factory/checks.sh`,
-  `factory/local/`, `factory/config.local.json` and `factory/UPSTREAM`.
+  `factory/metrics.sh` (optional), `factory/local/`,
+  `factory/config.local.json` and `factory/UPSTREAM`.
   `factory/UPSTREAM` records the software-factory commit the shipped files came
   from. Never edit it by hand: `factory/bin/update` writes it.
 - `.claude/settings.json` stays one file, because Claude Code reads only that
@@ -147,6 +148,37 @@ It must be non-interactive, must not rewrite files (no `--fix`, no
 `--update-snapshots`), and must exit non-zero on any failure. Keep
 `set -euo pipefail`.
 
+**`factory/metrics.sh`** (optional). Per-job metrics for the dashboard, for
+example how often a tool the checks run caught something. Without the file, jobs
+have no metrics. `factory/bin/job` runs it on every `job sync` (and inside every
+transition) as `bash factory/metrics.sh <absolute job folder>`, from the main
+checkout. It prints one JSON object on stdout:
+
+```json
+{"groups": [
+  {"name": "Habit hooks",
+   "metrics": {"caught": 7, "cleared": 7, "genuine": [5, 6], "runs": 3},
+   "card": ["cleared", "genuine"],
+   "breakdown": {"S3776": 3, "S138": 2}}
+]}
+```
+
+- `metrics`: each value is a count, a non-negative integer, or a ratio
+  `[num, den]` of non-negative integers with `0 <= num <= den`.
+- `card` (optional): metric keys to show as chips on the job's card, in order.
+- `breakdown` (optional): counts by category. The dashboard's totals strip
+  shows the top 3 summed keys, and the job's drawer shows them all.
+- Limits: at most 5 groups, 12 metrics a group and 20 breakdown entries. Group
+  names (unique within the output), metric keys and breakdown keys are strings
+  of 1 to 40 characters. No other keys, no floats, no booleans.
+- The script has 60 seconds. On a non-zero exit, a timeout, output that isn't
+  JSON or output that breaks a rule, the job gets `metrics: null` and a
+  one-line `metrics_error`. A failure never blocks a transition.
+- Each sync replaces the job's metrics, so an old job gets them the next time
+  it syncs.
+- The files in the job folder were written by agents. Treat them as data:
+  never run, source or `eval` anything read from them.
+
 **`factory/config.local.json`.** The scripts read `factory/config.json` merged
 with this file. Write only the keys the project changes; create the file only
 if there is at least one:
@@ -173,7 +205,8 @@ replaces the shipped value whole. So `"ports": { "base": 6100 }` keeps the
 shipped `step`, and a local `protected_paths` lists only the project's extra
 paths. The gate always protects the factory's own files
 (`.claude/settings.json`, `factory/checks.sh`, `factory/config.json`,
-`factory/config.local.json` and `factory/local/*`) whatever the list says, and
+`factory/config.local.json`, `factory/local/*` and `factory/metrics.sh`)
+whatever the list says, and
 fails a job that even adds one, because `factory/config.local.json` and
 `factory/local/` change the factory just by existing. Only a human creates or
 edits them, committed straight to the base branch.
