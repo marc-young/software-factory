@@ -23,9 +23,13 @@ def merge(base, local):
 
 def _read(path):
     try:
-        return json.loads(path.read_text())
+        return json.loads(path.read_text(encoding="utf-8"))
+    except UnicodeDecodeError:
+        _fail(f"factory/{path.name} is not UTF-8")
     except json.JSONDecodeError as e:
         _fail(f"factory/{path.name} is not valid JSON: {e}")
+    except OSError as e:
+        _fail(f"factory/{path.name} can't be read: {e.strerror or e}")
 
 
 def _fail(msg):
@@ -34,13 +38,19 @@ def _fail(msg):
 
 
 def load(factory_dir):
-    """config.json, merged with config.local.json if it exists."""
+    """config.json, merged with config.local.json if it exists. Exits 1 unless protected_paths is a list of strings."""
     factory_dir = Path(factory_dir)
     config = _read(factory_dir / "config.json")
     local_path = factory_dir / "config.local.json"
-    if not local_path.exists():
-        return config
-    local = _read(local_path)
-    if not isinstance(local, dict):
-        _fail(f"factory/{local_path.name} must be a JSON object, not {type(local).__name__}")
-    return merge(config, local)
+    if local_path.exists():
+        local = _read(local_path)
+        if not isinstance(local, dict):
+            _fail(f"factory/{local_path.name} must be a JSON object, not {type(local).__name__}")
+        config = merge(config, local)
+    paths = config.get("protected_paths")
+    if not isinstance(paths, list):
+        _fail(f"protected_paths must be a list of strings, not {type(paths).__name__}")
+    for item in paths:
+        if not isinstance(item, str):
+            _fail(f"protected_paths must be a list of strings, not a list holding {type(item).__name__}")
+    return config

@@ -2,6 +2,7 @@
 
 import importlib.util
 import json
+import shutil
 import sys
 import unittest
 
@@ -69,6 +70,38 @@ class LoadTest(FactoryTreeTest):
         res = self.run_bin("route", "001-fixture")
         self.assertNotEqual(res.returncode, 0)
         self.assertIn("config.local.json", res.stderr)
+        self.assertNotIn("Traceback", res.stderr)
+        self.assertEqual(len(res.stderr.strip().splitlines()), 1, res.stderr)
+
+    def assert_route_fails_cleanly(self, name):
+        self.make_job("001-fixture", intake_md())
+        res = self.run_bin("route", "001-fixture")
+        self.assertEqual(res.returncode, 1, res.stderr)
+        self.assertIn(name, res.stderr)
+        self.assertNotIn("Traceback", res.stderr)
+        self.assertEqual(len(res.stderr.strip().splitlines()), 1, res.stderr)
+
+    def test_non_utf8_local_config_fails_cleanly(self):
+        (self.factory / "config.local.json").write_bytes(b"\xff\xfe{}")
+        self.assert_route_fails_cleanly("config.local.json")
+
+    def test_unreadable_local_config_fails_cleanly(self):
+        (self.factory / "config.local.json").mkdir()
+        self.assert_route_fails_cleanly("config.local.json")
+
+    def test_protected_paths_not_list_of_strings_fails_cleanly(self):
+        for value in (None, "x", [1]):
+            with self.subTest(value=value):
+                self.write_local_config({"protected_paths": value})
+                shutil.rmtree(self.jobs / "001-fixture", ignore_errors=True)
+                self.assert_route_fails_cleanly("protected_paths")
+
+    def test_gate_fails_cleanly_on_null_protected_paths(self):
+        self.write_local_config({"protected_paths": None})
+        self.make_job("001-fixture", stage="gate", round=1)
+        res = self.run_bin("gate", "001-fixture")
+        self.assertNotEqual(res.returncode, 0)
+        self.assertIn("protected_paths", res.stderr)
         self.assertNotIn("Traceback", res.stderr)
         self.assertEqual(len(res.stderr.strip().splitlines()), 1, res.stderr)
 
