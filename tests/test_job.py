@@ -91,6 +91,79 @@ class JobTest(FactoryTreeTest):
         self.assertEqual(self.read_job("001-fixture")["stage"], "build")
 
 
+class ReviewTest(FactoryTreeTest):
+    """`job review` saves a routed reviewer's review for the current round, or refuses."""
+
+    REVIEW = "VERDICT: PASS\n\n## Summary\n- x\n"
+    AGENTS = {"reviewers": {"code": "sonnet", "security": "opus"}}
+
+    def setUp(self):
+        super().setUp()
+        self.make_job("001-fixture", stage="review", round=1)
+        self.set_job(agents=self.AGENTS)
+        self.round = self.jobs / "001-fixture" / "round-1"
+
+    def set_job(self, **fields):
+        path = self.jobs / "001-fixture" / "job.json"
+        job = json.loads(path.read_text(encoding="utf-8"))
+        job.update(fields)
+        path.write_text(json.dumps(job, indent=2) + "\n", encoding="utf-8")
+
+    def review(self, reviewer, text):
+        return self.run_bin("job", "review", "001-fixture", reviewer, input=text)
+
+    def assert_refused(self, res):
+        self.assertNotEqual(res.returncode, 0)
+        self.assertTrue(res.stderr.startswith("job:"), res.stderr)
+        self.assertEqual(res.stdout, "")
+
+    def test_save_writes_review_and_prints_path_and_verdict(self):
+        job_json = self.jobs / "001-fixture" / "job.json"
+        before = job_json.read_text(encoding="utf-8")
+        res = self.review("code", self.REVIEW)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        path = self.round / "review-code.md"
+        self.assertEqual(res.stdout, f"{path.resolve().as_posix()}: VERDICT: PASS\n")
+        self.assertEqual(path.read_text(encoding="utf-8"), self.REVIEW)
+        self.assertEqual(job_json.read_text(encoding="utf-8"), before)
+
+    def test_refusals_write_nothing(self):
+        cases = [
+            ("stage", {"stage": "build"}, "code", self.REVIEW, "build"),
+            ("unrouted", {}, "ux", self.REVIEW, "code, security"),
+            ("path-like", {}, "../code", self.REVIEW, "code, security"),
+            ("no agents", {"agents": None}, "code", self.REVIEW, "none"),
+            ("first line", {}, "code", "Verdict: pass\n\n## Summary\n- x\n", "VERDICT: PASS"),
+            ("empty", {}, "code", "", "VERDICT: PASS"),
+        ]
+        for name, fields, reviewer, text, reason in cases:
+            with self.subTest(name):
+                self.set_job(**{"stage": "review", "agents": self.AGENTS, **fields})
+                res = self.review(reviewer, text)
+                self.assert_refused(res)
+                self.assertIn(reason, res.stderr)
+                self.assertEqual(list(self.factory.parent.rglob("review-*")), [])
+
+    def test_second_save_replaces_first(self):
+        first = "VERDICT: CHANGES\n\n## Findings\n1. fix it\n"
+        self.assertEqual(self.review("code", first).returncode, 0)
+        res = self.review("code", self.REVIEW)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual((self.round / "review-code.md").read_text(encoding="utf-8"), self.REVIEW)
+
+    def test_sync_records_saved_review(self):
+        self.assertEqual(self.review("code", self.REVIEW).returncode, 0)
+        res = self.run_bin("job", "sync", "001-fixture")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertIn("code:PASS", res.stdout)
+        self.assertEqual(self.read_job("001-fixture")["reviews"], {"code": "PASS", "security": "pending"})
+
+    def test_refused_save_leaves_existing_review(self):
+        self.assertEqual(self.review("code", self.REVIEW).returncode, 0)
+        self.assert_refused(self.review("code", "Verdict: pass\n"))
+        self.assertEqual((self.round / "review-code.md").read_text(encoding="utf-8"), self.REVIEW)
+
+
 EXAMPLE_METRICS = {"groups": [
     {"name": "Habit hooks",
      "metrics": {"caught": 7, "cleared": 7, "genuine": [5, 6], "runs": 3},
