@@ -194,6 +194,39 @@ class LoadTest(FactoryTreeTest):
         self.assertTrue(checks.startswith("GATE: FAIL"), checks)
         self.assertIn("- A factory/local\n", checks)
 
+    def gate_metrics_sh(self, base_text):
+        """Run the gate on a branch that writes factory/metrics.sh over base_text (None: no file on the base)."""
+        commit = ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "commit", "-q", "-m"]
+        self.init_repo()
+        metrics = self.factory / "metrics.sh"
+        if base_text is not None:
+            metrics.write_text(base_text, encoding="utf-8")
+            self.git("add", "factory/metrics.sh")
+            self.git(*commit, "add metrics.sh")
+        self.git("update-ref", "refs/remotes/origin/main", "HEAD")
+        metrics.write_text("echo '{\"groups\": []}'\n", encoding="utf-8")
+        self.git("add", "factory/metrics.sh")
+        self.git(*commit, "write metrics.sh")
+        self.write_local_config({"protected_paths": []})
+        self.make_job("001-fixture", stage="gate", round=1)
+        job_json = self.jobs / "001-fixture" / "job.json"
+        job = json.loads(job_json.read_text(encoding="utf-8"))
+        job["worktree"] = str(self.factory.parent)
+        job_json.write_text(json.dumps(job), encoding="utf-8")
+        (self.jobs / "001-fixture" / "round-1").mkdir()
+
+        res = self.run_bin("gate", "001-fixture")
+        self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+        checks = (self.jobs / "001-fixture" / "round-1" / "checks.md").read_text(encoding="utf-8")
+        self.assertTrue(checks.startswith("GATE: FAIL"), checks)
+        return checks
+
+    def test_gate_fails_branch_that_adds_metrics_sh(self):
+        self.assertIn("- A factory/metrics.sh", self.gate_metrics_sh(None))
+
+    def test_gate_fails_branch_that_modifies_metrics_sh(self):
+        self.assertIn("- M factory/metrics.sh", self.gate_metrics_sh("exit 1\n"))
+
     def test_gate_matches_factory_files_case_insensitively(self):
         # A case-insensitive file system (macOS by default) reads factory/LOCAL/ as factory/local/.
         commit = ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "commit", "-q", "-m"]

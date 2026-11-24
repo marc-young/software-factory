@@ -97,11 +97,21 @@ the main checkout's copy of `checks.sh`, so a branch can't edit the checks it
 is judged by. It fails any branch that modifies or deletes a file under
 `protected_paths` (`config.json` merged with `config.local.json`), or adds,
 modifies or deletes one of the factory's own files, which the gate always
-protects: its checks, its config and `factory/local/`. Tests aren't
-protected, since features have to update them; the code reviewer fails any
-test that was weakened, skipped or special-cased to pass. The
+protects: its checks, its metrics script, its config and `factory/local/`.
+Tests aren't protected, since features have to update them; the code reviewer
+fails any test that was weakened, skipped or special-cased to pass. The
 builder also has a `SubagentStop` hook that runs the checks before it finishes,
 as a nudge; the gate is still what decides.
+
+**Metrics are the project's, shown without meaning.** A project can add an
+optional `factory/metrics.sh` that reports numbers per job, such as how often a
+tool its checks run caught something. `job sync` runs it and stores the
+validated output in `job.json` `metrics`. A failing, slow or malformed script
+only sets `metrics: null` and a `metrics_error`; it never blocks a transition.
+The gate always protects the script, additions included, so a branch can't
+change how its own job is measured. The dashboard renders the counts, ratios
+and breakdowns as chips, totals and a drawer entry without knowing what they
+mean.
 
 **Agents judge what scripts can't.** Reviewers don't re-run the test suite;
 they read the diff for correctness, scope, security, UX and visual fit.

@@ -734,6 +734,9 @@ class ManifestTest(unittest.TestCase):
     def test_checks_sh_not_listed(self):
         self.assertNotIn("factory/checks.sh", self.paths)
 
+    def test_metrics_sh_not_listed(self):
+        self.assertNotIn("factory/metrics.sh", self.paths)
+
 
 if __name__ == "__main__":
     unittest.main()

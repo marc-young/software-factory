@@ -137,6 +137,10 @@ resets, and whether you're blocked. It reads `factory/limits.json`, which
 (see the hand-over step in [`INSTALL.md`](INSTALL.md)). The figures are as
 fresh as your last active Claude Code session.
 
+A project's optional `factory/metrics.sh` adds metric chips to cards, a totals
+strip under the limits panel and a Metrics section in the drawer (see
+[`INSTALL.md`](INSTALL.md)).
+
 Cost is the API-equivalent price of each job's agents, read from Claude Code's
 transcripts. On a subscription plan it shows where the spend goes, not what
 you're billed.

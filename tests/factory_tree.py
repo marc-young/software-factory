@@ -47,7 +47,8 @@ class FactoryTreeTest(unittest.TestCase):
             "issue_url": None, "pr": None, "pr_url": None, "branch": f"factory/{job_id}",
             "worktree": str(self.factory.parent / ".worktrees" / job_id),
             "stage": stage, "round": round, "round_limit": 3, "intake": None, "agents": None,
-            "gate": None, "reviews": {}, "cost_usd": 0.0, "started": "2026-01-01T00:00:00Z", "ended": None,
+            "gate": None, "reviews": {}, "cost_usd": 0.0, "metrics": None, "metrics_error": None,
+            "started": "2026-01-01T00:00:00Z", "ended": None,
         }
         (d / "job.json").write_text(json.dumps(job, indent=2) + "\n", encoding="utf-8")
         if intake is not None:
