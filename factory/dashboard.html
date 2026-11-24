@@ -240,6 +240,7 @@
   .md a { color: var(--active); }
   .md table { border-collapse: collapse; font-size: 13px; display: block; overflow-x: auto; }
   .md th, .md td { border: 1px solid var(--line); padding: 5px 9px; text-align: left; }
+  .md .metrics td { overflow-wrap: anywhere; } /* a 40-character key mustn't push its value out of view */
   .verdict {
     display: inline-block; font-family: var(--mono); font-size: 12px; font-weight: 600;
     padding: 4px 10px; border-radius: 6px; margin-bottom: 14px;
@@ -649,7 +650,7 @@ function renderMetricTotals() {
 function metricsDoc(job) {
   const out = ['<h1>Metrics</h1>']
   if (job.metrics_error) out.push(`<p class="note">factory/metrics.sh failed: ${esc(job.metrics_error)}</p>`)
-  const table = (rows) => `<table><tbody>${rows.map(([k, v]) => `<tr><td>${esc(k)}</td><td>${esc(v)}</td></tr>`).join('')}</tbody></table>`
+  const table = (rows) => `<table class="metrics"><tbody>${rows.map(([k, v]) => `<tr><td>${esc(k)}</td><td>${esc(v)}</td></tr>`).join('')}</tbody></table>`
   for (const g of groupsOf(job)) {
     out.push(`<h2>${esc(g.name)}</h2>`)
     out.push(table(Object.entries(g.metrics).map(([k, v]) => [k, isRatio(v) ? `${v[0]}/${v[1]}${pct(v)}` : v])))
