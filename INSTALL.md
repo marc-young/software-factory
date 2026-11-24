@@ -76,7 +76,17 @@ three-way merged. Conflicts are committed with their markers; resolve them on
 that branch before merging it. `--base <sha>` updates an install that predates
 `factory/UPSTREAM`: pass the commit it was copied from. An `upstream_url` key in
 `factory/config.local.json` overrides the default upstream, and `--from`
-overrides both.
+overrides both. `--pr` also pushes the branch to `origin` and opens a PR from it
+to the branch you ran it on, through `gh`. The PR body lists the upstream
+commits, the `manual` files, the manual steps and any conflicts; a conflicted
+update still opens the PR, for you to resolve there.
+
+Some changes need a step in the project that no file merge can make.
+software-factory's `CHANGELOG.md` lists those as manual steps. It stays
+upstream: `update` reads it from the fetched commit, and after the commit it
+prints one `manual step #<PR>: <text>` line for each step of the entries that
+are new since `factory/UPSTREAM`. Do each one by hand, in a direct PR to the
+base branch when it touches a gate-protected file.
 
 `factory/bin/gate` fails any branch that changes `.claude/settings.json` or
 `factory/config.json`, so `update` never writes or deletes them. For each one
@@ -95,12 +105,35 @@ won't show that change again. Apply each `manual` file by hand:
 compares it with `factory/UPSTREAM`. It changes no files and makes no branch.
 When upstream is newer, it files one "Update the factory from software-factory"
 issue labelled `factory`, unless one is already open. The issue lists the new
-upstream commits and any `manual` files. `/factory run` runs the check once at
-the start, so the factory picks the issue up and builds it like any job: the
-builder runs `factory/bin/update`, resolves the conflicts and opens a PR. When
-the update has a `manual` file, the approver escalates the PR to you with the
-files to apply. Create an empty `factory/update.off` to turn automatic updates
-off; delete it to turn them back on. Commit it to turn them off for everyone.
+upstream commits, any `manual` files, and the changelog's manual steps under
+`## Manual steps`. `/factory run` runs the check once at the start, so the
+factory picks the issue up and builds it like any job: the builder runs
+`factory/bin/update`, resolves the conflicts and opens a PR. When the update
+has a `manual` file or a manual step, the approver escalates the PR to you with
+the files to apply and the steps to do. Create an empty `factory/update.off` to
+turn automatic updates off; delete it to turn them back on. Commit it to turn
+them off for everyone.
+
+**Writing a changelog entry.** This is for software-factory contributors. When
+a change needs a manual step in projects, add an entry at the top of
+`CHANGELOG.md`, below the preamble:
+
+```markdown
+## #<PR>: <title>
+
+What changed, in a sentence or two.
+
+### Manual steps
+
+- Add `Bash(factory/bin/example:*)` to `permissions.allow` in
+  `.claude/settings.json`, in a direct PR to the base branch.
+```
+
+Each bullet is one action and says what to do and where. A bullet may go on
+over more lines indented by two spaces. A step on a gate-protected file
+(`.claude/settings.json`, `factory/config.json`) is done in a direct PR to the
+base branch. Write the PR number in the heading once the PR is open:
+`update` only reads headings of the form `## #<number>:`.
 
 **`factory/checks.sh`.** Replace the placeholder with the project's real
 checks: install dependencies if a fresh worktree needs them, then lint,

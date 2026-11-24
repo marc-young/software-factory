@@ -14,6 +14,44 @@ from tests.factory_tree import REPO
 
 LINES = "".join(f"line {i}\n" for i in range(1, 11))
 MANIFEST = "factory/manifest.txt\nfactory/bin/update\nfactory/bin/factory_config.py\nfactory/config.json\n"
+CHANGELOG_BASE = """# Changelog
+
+## #1: First
+
+Line one.
+
+### Manual steps
+
+- do the first thing
+"""
+CHANGELOG_NEW = """# Changelog
+
+## #3: Third
+
+Line one.
+
+### Manual steps
+
+- add `X` to `.claude/settings.json`
+  in a direct PR to the base branch
+
+- delete `factory/bin/old`
+
+### Notes
+
+- not a step
+
+## #2: Second
+
+### Manual steps
+- move edits into `factory/local/`
+
+## Other heading
+
+### Manual steps
+
+- outside any entry
+""" + CHANGELOG_BASE.split("\n", 2)[2]
 
 
 class Repo:
@@ -312,6 +350,10 @@ class UpdateTest(unittest.TestCase):
 
     def check(self, open_issues=()):
         """Run `update --check` with a FACTORY_GH stub. Returns (result, [{args, stdin}] for each gh call)."""
+        return self.with_gh(open_issues, "--check")
+
+    def with_gh(self, open_issues, *args):
+        """Run `update *args` with a FACTORY_GH stub. Returns (result, [{args, stdin}] for each gh call)."""
         calls = self.tmp / "gh-calls.jsonl"
         script = self.tmp / "gh.py"
         script.write_text(
@@ -324,9 +366,11 @@ class UpdateTest(unittest.TestCase):
             f"    print(json.dumps({list(open_issues)!r}))\n"
             "elif args[:2] == ['issue', 'create']:\n"
             "    print('https://github.com/o/r/issues/99')\n"
+            "elif args[:2] == ['pr', 'create']:\n"
+            "    print('https://github.com/o/r/pull/98')\n"
             "else:\n"
             "    sys.exit(f'fake gh: unexpected {args}')\n", encoding="utf-8")
-        res = subprocess.run([sys.executable, str(self.proj.path / "factory" / "bin" / "update"), "--check",
+        res = subprocess.run([sys.executable, str(self.proj.path / "factory" / "bin" / "update"), *args,
                               "--from", str(self.up.path)], capture_output=True, text=True, encoding="utf-8",
                              cwd=self.tmp, env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1", FACTORY_GH=str(script)))
         lines = calls.read_text(encoding="utf-8").splitlines() if calls.exists() else []
@@ -408,6 +452,168 @@ class UpdateTest(unittest.TestCase):
                              env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1", FACTORY_GH=str(script)))
         self.assertEqual(res.returncode, 2)
         self.assertTrue(res.stderr.startswith("update: "), res.stderr)
+
+    def changelog_update(self, base_log, new_log):
+        """Base with `base_log` as CHANGELOG.md (None: none), install, new with `new_log`. Returns new."""
+        base = self.upstream({"a.md": "a\n", **({"CHANGELOG.md": base_log} if base_log else {})},
+                             MANIFEST + "a.md\n")
+        self.install(base)
+        files = {"a.md": "a2\n"}
+        if new_log:
+            files["CHANGELOG.md"] = new_log
+        elif base_log:
+            files["CHANGELOG.md"] = None
+        return self.upstream(files)
+
+    def step_lines(self, res):
+        return [line for line in res.stdout.splitlines() if line.startswith("manual step")]
+
+    def test_changelog_steps_of_new_entries(self):
+        new = self.changelog_update(CHANGELOG_BASE, CHANGELOG_NEW)
+        res = self.update()
+        self.assertEqual(res.returncode, 0, res.stderr)
+        lines = res.stdout.splitlines()
+        committed = lines.index(f"committed on branch factory-update/{new[:7]}; review it, resolve any conflicts "
+                                "there, then merge it")
+        self.assertEqual(lines[committed + 1:committed + 4], [
+            "manual step #3: add `X` to `.claude/settings.json` in a direct PR to the base branch",
+            "manual step #3: delete `factory/bin/old`",
+            "manual step #2: move edits into `factory/local/`"])
+        self.assertIn("by hand", lines[committed + 4])
+        self.assertEqual(len(lines), committed + 5)
+        self.assertNotIn("#1", res.stdout)
+        self.assertNotIn("outside", res.stdout)
+        self.assertNotIn("CHANGELOG.md", self.proj.git("diff", "HEAD~1", "--name-only").split())
+        self.assert_clean_on(new[:7])
+
+    def test_changelog_missing_at_base_counts_all(self):
+        self.changelog_update(None, CHANGELOG_NEW)
+        res = self.update()
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual([line.split(":")[0] for line in self.step_lines(res)],
+                         ["manual step #3", "manual step #3", "manual step #2", "manual step #1"])
+
+    def test_changelog_no_new_entries(self):
+        self.changelog_update(CHANGELOG_NEW, CHANGELOG_NEW.replace("Line one", "Line one changed"))
+        res = self.update()
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual(self.step_lines(res), [])
+        self.assertNotIn("by hand", res.stdout)
+
+    def test_changelog_missing_at_new(self):
+        self.changelog_update(CHANGELOG_BASE, None)
+        res = self.update()
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual(self.step_lines(res), [])
+
+    def test_check_body_lists_manual_steps(self):
+        self.changelog_update(CHANGELOG_BASE, CHANGELOG_NEW)
+        res, calls = self.check()
+        self.assertEqual(res.returncode, 0, res.stderr)
+        body = calls[-1]["stdin"]
+        files, steps = body.index("## Manual files"), body.index("## Manual steps")
+        self.assertLess(files, steps)
+        self.assertLess(steps, body.index("running `factory/bin/update`"))
+        self.assertIn("- #3: delete `factory/bin/old`\n", body[steps:])
+        self.assertIn("- #2: move edits into `factory/local/`\n", body[steps:])
+        self.assertNotIn("## Conflicts", body)
+
+    def test_check_body_no_manual_steps(self):
+        self.base_and_new({"a.md": "a\n"}, {"a.md": "a2\n"})
+        res, calls = self.check()
+        self.assertEqual(res.returncode, 0, res.stderr)
+        body = calls[-1]["stdin"]
+        self.assertLess(body.index("## Manual files"), body.index("## Manual steps"))
+        self.assertIn("## Manual steps\n\nNone: the changelog lists no manual steps for these changes.\n", body)
+
+    def test_changelog_not_utf8_exits_2(self):
+        self.changelog_update(CHANGELOG_BASE, None)
+        (self.up.path / "CHANGELOG.md").write_bytes(b"## #9: bad \xff\n")
+        new = self.up.commit()
+        before = self.branches()
+        res = self.update()
+        self.assertEqual(res.returncode, 2)
+        self.assertIn(f"CHANGELOG.md at {new[:7]} is not UTF-8", res.stderr)
+        self.assertEqual(self.branches(), before)
+        self.assertEqual(self.proj.git("status", "--porcelain"), "")
+        res, calls = self.check()
+        self.assertEqual(res.returncode, 2)
+        self.assertFalse([c for c in calls if c["args"][:2] == ["issue", "create"]])
+
+    def origin(self):
+        """A local bare repo as the project's origin."""
+        bare = self.tmp / "origin.git"
+        subprocess.run(["git", "init", "-q", "--bare", str(bare)], check=True, capture_output=True)
+        self.proj.git("remote", "add", "origin", str(bare))
+        return bare
+
+    def origin_refs(self, bare):
+        return subprocess.run(["git", "for-each-ref", "--format=%(refname) %(objectname)"], cwd=bare,
+                              capture_output=True, text=True, check=True).stdout.splitlines()
+
+    def test_pr_pushes_and_opens_pr(self):
+        new = self.changelog_update(CHANGELOG_BASE, CHANGELOG_NEW)
+        bare = self.origin()
+        res, calls = self.with_gh((), "--pr")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        branch = f"factory-update/{new[:7]}"
+        head = self.proj.git("rev-parse", "HEAD").strip()
+        self.assertEqual(self.origin_refs(bare), [f"refs/heads/{branch} {head}"])
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0]["args"], ["pr", "create", "--base", "main", "--head", branch,
+                                            "--title", f"Update factory to {new[:7]}", "--body-file", "-"])
+        body = calls[0]["stdin"]
+        for section in ("## Upstream commits", "## Manual files", "## Manual steps"):
+            self.assertIn(section + "\n", body)
+        self.assertIn("`factory/bin/update --pr` merged `main`", body)
+        self.assertIn("- #2: move edits into `factory/local/`", body)
+        self.assertNotIn("## Conflicts", body)
+        self.assertIn("https://github.com/o/r/pull/98", res.stdout.splitlines()[-1])
+        self.assert_clean_on(new[:7])
+
+    def test_pr_conflict_still_opens_pr(self):
+        base = self.upstream({"d.md": LINES}, MANIFEST + "d.md\n")
+        self.install(base)
+        self.proj.write("d.md", LINES.replace("line 2", "project 2"))
+        self.proj.commit()
+        new = self.upstream({"d.md": LINES.replace("line 2", "upstream 2")})
+        bare = self.origin()
+        res, calls = self.with_gh((), "--pr")
+        self.assertEqual(res.returncode, 1, res.stderr)
+        self.assertIn("conflict d.md", res.stdout.splitlines())
+        self.assertEqual(len(self.origin_refs(bare)), 1)
+        self.assertEqual(calls[0]["args"][:2], ["pr", "create"])
+        self.assertIn("## Conflicts\n", calls[0]["stdin"])
+        self.assertIn("- `d.md`", calls[0]["stdin"])
+        self.assertIn("## Manual steps\n\nNone:", calls[0]["stdin"])
+        self.assert_clean_on(new[:7])
+
+    def test_pr_with_check_is_usage_error(self):
+        self.base_and_new({"a.md": "a\n"}, {"a.md": "a2\n"})
+        before = self.snapshot()
+        res, calls = self.with_gh((), "--pr", "--check")
+        self.assertEqual(res.returncode, 2)
+        self.assertIn("not allowed with", res.stderr)
+        self.assertEqual(calls, [])
+        self.assertEqual(self.snapshot(), before)
+
+    def test_pr_detached_head_refused(self):
+        self.base_and_new({"a.md": "a\n"}, {"a.md": "a2\n"})
+        self.proj.git("checkout", "-q", "--detach")
+        before = self.branches()
+        res, calls = self.with_gh((), "--pr")
+        self.assertEqual(res.returncode, 2)
+        self.assertIn("detached HEAD", res.stderr)
+        self.assertEqual(self.branches(), before)
+        self.assertEqual(calls, [])
+
+    def test_no_pr_pushes_nothing(self):
+        self.changelog_update(CHANGELOG_BASE, CHANGELOG_NEW)
+        bare = self.origin()
+        res, calls = self.with_gh(())
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual(self.origin_refs(bare), [])
+        self.assertEqual(calls, [])
 
     def test_protected_list_mirrors_gate(self):
         def constant(path, name):

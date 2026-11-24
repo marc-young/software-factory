@@ -1,0 +1,53 @@
+# Changelog
+
+The changes to software-factory that a project needs to know about, newest
+first. Each entry is headed `## #<PR number>: <title>`. When a project must do
+something by hand after updating, the entry lists it under `### Manual steps`.
+This file is not shipped: `factory/bin/update` reads it from the upstream
+commits it fetches and prints the manual steps of every entry that is new since
+the project's `factory/UPSTREAM`. See "Writing a changelog entry" in INSTALL.md.
+
+## #34: Allow factory/bin/update in the unattended-run allowlist
+
+`/factory run` calls `factory/bin/update --check` at the start, so the script
+must run without a permission prompt.
+
+### Manual steps
+
+- Add `Bash(factory/bin/update:*)` to `permissions.allow` in
+  `.claude/settings.json`, in a direct PR to the base branch (the gate protects
+  that file).
+
+## #32: Move project tailoring out of shipped files
+
+Shipped agents and `factory/config.json` are now overwritten on update.
+Project-specific additions live in project-owned files that an update never
+touches.
+
+### Manual steps
+
+- Move the project's edits of shipped `.claude/agents/<agent>.md` files into
+  `factory/local/<agent>.md`, and restore the shipped agent files, in a direct
+  PR to the base branch.
+- Move project-specific values in `factory/config.json` into
+  `factory/config.local.json`, and restore the shipped `factory/config.json`, in
+  a direct PR to the base branch.
+
+## #19: Resume after a usage limit
+
+The factory restarts a run by itself after a usage limit resets.
+`factory/bin/resume-at` replaces `factory/bin/resume`, and the status line
+saves the limits it needs.
+
+### Manual steps
+
+- Point the status line at `factory/bin/statusline` with
+  `"refreshInterval": 60`, in `~/.claude/settings.json` or the project's
+  `.claude/settings.local.json`, with the project's absolute path (`python`
+  instead of `python3` on Windows):
+  `"statusLine": {"type": "command", "command": "python3 /absolute/path/to/project/factory/bin/statusline", "refreshInterval": 60}`
+- Add `Bash(factory/bin/resume-at:*)` to `permissions.allow` in
+  `.claude/settings.json`, in a direct PR to the base branch (it came in #22).
+- In `.gitignore`, drop `/factory/resume.json` and `/factory/resume.log`, and
+  add `__pycache__/`.
+- Delete the old `factory/bin/resume`.
