@@ -31,16 +31,19 @@ Stop and tell the user if any of these fail:
 lines and lines starting with `#`). Copy them all from one commit, to the same
 paths in the project, unchanged, plus `factory/checks.sh`, the project-owned
 placeholder that step 2 fills in. Then record that commit in
-`factory/UPSTREAM`:
+`factory/UPSTREAM`. The loop stops, and writes no `factory/UPSTREAM`, on a
+manifest path outside `.claude/` and `factory/` or with an unsafe component
+(empty, `.`, `..`, a `:`, a backslash or an 8.3 short name like `CONFIG~1.JSO`):
 
 ```bash
 SHA=$(git ls-remote https://github.com/marc-young/software-factory.git refs/heads/main | cut -f1)
 SRC=https://raw.githubusercontent.com/marc-young/software-factory/$SHA
 mkdir -p factory && curl -fsSL "$SRC/factory/manifest.txt" -o factory/manifest.txt
-for f in $(grep -v '^[[:space:]]*\(#\|$\)' factory/manifest.txt) factory/checks.sh; do
-  mkdir -p "$(dirname "$f")" && curl -fsSL "$SRC/$f" -o "$f"
-done
-echo "$SHA" > factory/UPSTREAM
+grep -v '^[[:space:]]*\(#\|$\)' factory/manifest.txt | (while read -r f; do
+  case "$f" in .claude/*|factory/*) ;; *) echo "refusing manifest entry: $f" >&2; exit 1 ;; esac
+  case "/$f/" in *:*|*\\*|*//*|*/./*|*/../*|*~[0-9]*) echo "refusing manifest entry: $f" >&2; exit 1 ;; esac
+  mkdir -p "$(dirname "$f")" && curl -fsSL "$SRC/$f" -o "$f" || exit 1
+done) && curl -fsSL "$SRC/factory/checks.sh" -o factory/checks.sh && echo "$SHA" > factory/UPSTREAM
 chmod +x factory/checks.sh factory/bin/*
 ```
 
