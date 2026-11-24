@@ -161,6 +161,26 @@ bill. The orchestrator's own tokens aren't attributed to a job. The
 transcript format isn't a documented interface, so a Claude Code update could
 break this.
 
+**The factory measures its own agents too.** On every `job sync`,
+`factory/bin/job` reads the same subagent transcripts, plus the
+`agent-<id>.meta.json` file next to each, and keeps one row per agent run in
+the job's `agent-runs.json`: its agent type, model, round, tool calls, resumes,
+how it ended and, for a reviewer, the verdict it replied with. From those rows
+and the job's review files it adds a built-in "Factory" metrics group after the
+project's: `no-result`, `recovered`, `abnormal ends`, `changes asked` and
+`verdict mismatch`. The name `Factory` is reserved, so `metrics.sh` can't
+print it. The required-file rule decides a no-result: a run that handed back
+met it when, before its first hand-back, it made a successful `Write` or
+`Edit` of its required file (a reviewer: a successful `factory/bin/job review`
+call), or the file already existed with an mtime at or before that hand-back.
+A run that missed counts as recovered when the file exists at a later sync.
+Both successes are sticky: a later sync never turns them into failures, so a
+rewrite of the file can't rewrite history. Transcripts expire (after 30 days by
+default) and exist only on the machine that ran the session, so each sync
+merges rows by agent id and never drops one whose transcript is gone. As for
+cost, the transcript format isn't a documented interface; a read failure only
+adds an `agent runs:` note to `metrics_error` and never blocks a transition.
+
 ## Guardrails
 
 - Only issues labeled `factory` run. Labels need triage or write access, so the

@@ -140,7 +140,9 @@ fresh as your last active Claude Code session.
 
 A project's optional `factory/metrics.sh` adds metric chips to cards, a totals
 strip under the limits panel and a Metrics section in the drawer (see
-[`INSTALL.md`](INSTALL.md)).
+[`INSTALL.md`](INSTALL.md)). The factory adds its own "Factory" group from its
+agents' transcripts: no-result, recovered, abnormal ends, changes asked and
+verdict mismatch.
 
 Cost is the API-equivalent price of each job's agents, read from Claude Code's
 transcripts. On a subscription plan it shows where the spend goes, not what

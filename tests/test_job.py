@@ -1,9 +1,12 @@
 """Smoke tests for factory/bin/job's offline commands."""
 
 import json
+import os
+import re
 import subprocess
 import time
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
 
 from tests.factory_tree import FactoryTreeTest, intake_md
@@ -303,6 +306,220 @@ class MetricsTest(FactoryTreeTest):
         job = self.sync()
         self.assertEqual(job["metrics"], EXAMPLE_METRICS)
         self.assertIsNone(job["metrics_error"])
+
+
+T0 = datetime(2026, 1, 1, tzinfo=timezone.utc).timestamp()
+
+
+def stamp(n):
+    """The transcript timestamp n seconds after T0."""
+    return datetime.fromtimestamp(T0 + n, timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+
+
+def user(n, content):
+    return {"type": "user", "timestamp": stamp(n), "message": {"role": "user", "content": content}}
+
+
+def assistant(n, *blocks, model="claude-sonnet-5-5", **extra):
+    return {"type": "assistant", "timestamp": stamp(n), **extra,
+            "message": {"id": f"msg-{n}", "model": model, "role": "assistant", "content": list(blocks)}}
+
+
+def tool(id, name, **input):
+    return {"type": "tool_use", "id": id, "name": name, "input": input}
+
+
+def result(n, id, is_error=False):
+    return user(n, [{"type": "tool_result", "tool_use_id": id, "is_error": is_error, "content": "ok"}])
+
+
+def handback(n, id, message="done"):
+    return assistant(n, tool(id, "SubagentHandback", message=message))
+
+
+class AgentRunsTest(FactoryTreeTest):
+    """`job sync` records each subagent's run in agent-runs.json and adds the Factory metrics group."""
+
+    def setUp(self):
+        super().setUp()
+        self.make_job("001-fixture", stage="spec")
+        self.dir = self.jobs / "001-fixture"
+        (self.dir / "spec.md").write_text("# Spec\n", encoding="utf-8")
+        root = str(self.factory.parent.resolve())
+        self.subagents = (Path(self.env["CLAUDE_CONFIG_DIR"]) / "projects" / re.sub(r"[^A-Za-z0-9]", "-", root)
+                          / "session" / "subagents")
+        self.subagents.mkdir(parents=True)
+
+    def prompt(self, text=""):
+        return user(0, f"Job: 001-fixture. Job folder: {self.dir.resolve().as_posix()}/. Issue: #1. {text}")
+
+    def transcript(self, agent_id, agent, entries, finished=True):
+        path = self.subagents / f"agent-{agent_id}.jsonl"
+        path.write_text("".join(json.dumps(e) + "\n" for e in entries), encoding="utf-8")
+        meta = {"agentType": agent, "model": "sonnet", "finished": finished}
+        (self.subagents / f"agent-{agent_id}.meta.json").write_text(json.dumps(meta), encoding="utf-8")
+        return path
+
+    def write_file(self, rel, text, at):
+        path = self.dir / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+        os.utime(path, (T0 + at, T0 + at))
+
+    def spec_writer(self):
+        spec = (self.dir / "spec.md").resolve()
+        return self.transcript("a1", "spec-writer", [
+            self.prompt(),
+            assistant(1, tool("t1", "Read", file_path=str(spec))),
+            result(2, "t1"),
+            assistant(3, tool("t2", "Write", file_path=str(spec).replace("/", "\\"), content="# Spec\n")),
+            result(4, "t2"),
+            handback(5, "h1"),
+        ])
+
+    def sync(self):
+        res = self.run_bin("job", "sync", "001-fixture")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        return self.read_job("001-fixture")
+
+    def runs(self):
+        return json.loads((self.dir / "agent-runs.json").read_text(encoding="utf-8"))["runs"]
+
+    def factory_group(self, job):
+        group = job["metrics"]["groups"][-1]
+        self.assertEqual(group["name"], "Factory")
+        self.assertEqual(group["card"], ["no-result"])
+        return group
+
+    def reviewer_code(self, *entries):
+        return self.transcript("r1", "reviewer-code", [self.prompt("Review round 1."), *entries])
+
+    def test_no_transcripts_writes_no_run_log(self):
+        job = self.sync()
+        self.assertIsNone(job["metrics"])
+        self.assertIsNone(job["metrics_error"])
+        self.assertFalse((self.dir / "agent-runs.json").exists())
+
+    def test_clean_run(self):
+        self.spec_writer()
+        job = self.sync()
+        self.assertIsNone(job["metrics_error"])
+        self.assertEqual(self.runs(), [{
+            "id": "a1", "agent": "spec-writer", "model": "claude-sonnet-5-5", "round": None,
+            "started": stamp(0), "ended": stamp(5), "tool_calls": 2, "resumes": 0, "file": "spec.md",
+            "file_first_try": True, "recovered": None, "end": "handback", "verdict": None,
+        }])
+        self.assertEqual(self.factory_group(job), {"name": "Factory", "metrics": {
+            "no-result": [0, 1], "recovered": [0, 0], "abnormal ends": 0,
+            "changes asked": [0, 0], "verdict mismatch": 0,
+        }, "card": ["no-result"]})
+
+    def test_reviewer_saves_review_after_resume(self):
+        self.reviewer_code(
+            handback(2, "h1", "I reviewed it."),
+            user(3, "The coordinator sent a message while you were working:\nJob: 001-fixture. Save your review."),
+            assistant(4, tool("t1", "Bash", command="factory/bin/job review 001-fixture code <<'EOF'")),
+            result(5, "t1"),
+            handback(6, "h2", "VERDICT: PASS"),
+        )
+        self.write_file("round-1/review-code.md", "VERDICT: PASS\n", at=5)
+        group = self.factory_group(self.sync())
+        self.assertEqual(group["metrics"]["no-result"], [1, 1])
+        self.assertEqual(group["metrics"]["recovered"], [1, 1])
+        self.assertEqual(group["breakdown"], {"no-result reviewer-code/sonnet": 1})
+        [row] = self.runs()
+        self.assertEqual((row["resumes"], row["file"], row["end"], row["verdict"], row["round"]),
+                         (1, "round-1/review-code.md", "handback", "PASS", 1))
+
+    def test_file_already_complete_is_not_a_no_result(self):
+        self.write_file("build.md", "STATUS: READY (round 1)\n", at=1)
+        self.transcript("b1", "builder", [
+            self.prompt("Build round 1."),
+            handback(5, "h1"),
+            user(6, "Job: 001-fixture. You handed back early; finish."),
+            handback(7, "h2"),
+        ])
+        group = self.factory_group(self.sync())
+        [row] = self.runs()
+        self.assertIs(row["file_first_try"], True)
+        self.assertEqual(row["resumes"], 1)
+        self.assertEqual(group["metrics"]["no-result"], [0, 1])
+
+    def test_usage_limit_end(self):
+        self.transcript("b1", "builder", [
+            self.prompt("Build round 1."),
+            assistant(1, {"type": "text", "text": "Working."}),
+            assistant(2, {"type": "text", "text": "You've hit your limit."}, model="<synthetic>",
+                      isApiErrorMessage=True, apiError="usage_limit_reached", error="rate_limit"),
+        ], finished=False)
+        group = self.factory_group(self.sync())
+        [row] = self.runs()
+        self.assertEqual((row["end"], row["model"], row["file_first_try"]), ("limit", "claude-sonnet-5-5", None))
+        self.assertEqual(group["metrics"]["abnormal ends"], 1)
+        self.assertEqual(group["breakdown"], {"end limit": 1})
+
+    def test_verdict_mismatch(self):
+        self.reviewer_code(
+            assistant(1, tool("t1", "Bash", command="factory/bin/job review 1 code <<'EOF'")),
+            result(2, "t1"),
+            handback(3, "h1", "VERDICT: PASS\n\nAll good."),
+        )
+        self.write_file("round-1/review-code.md", "VERDICT: CHANGES\n", at=2)
+        group = self.factory_group(self.sync())
+        self.assertEqual(group["metrics"]["verdict mismatch"], 1)
+        self.assertEqual(group["metrics"]["changes asked"], [1, 1])
+        self.assertEqual(group["metrics"]["no-result"], [0, 1])
+        self.assertEqual(group["breakdown"], {"changes code": 1})
+
+    def test_rows_outlive_their_transcript(self):
+        path = self.spec_writer()
+        self.sync()
+        before = self.runs()
+        path.unlink()
+        job = self.sync()
+        self.assertEqual(self.runs(), before)
+        self.assertEqual(self.factory_group(job)["metrics"]["no-result"], [0, 1])
+
+    def test_success_is_sticky(self):
+        self.spec_writer()
+        self.sync()
+        # A Write that now failed would make the run a no-result, but the stored row already succeeded.
+        path = self.subagents / "agent-a1.jsonl"
+        path.write_text(path.read_text(encoding="utf-8").replace('"is_error": false', '"is_error": true'),
+                        encoding="utf-8")
+        os.utime(self.dir / "spec.md", (T0 + 100, T0 + 100))
+        self.sync()
+        self.assertIs(self.runs()[0]["file_first_try"], True)
+
+    def test_unreadable_run_log_is_left_alone_and_reported(self):
+        self.spec_writer()
+        (self.dir / "agent-runs.json").write_text("not json", encoding="utf-8")
+        job = self.sync()
+        self.assertIsNone(job["metrics"])
+        self.assertTrue(job["metrics_error"].startswith("agent runs: "), job["metrics_error"])
+        self.assertEqual((self.dir / "agent-runs.json").read_text(encoding="utf-8"), "not json")
+
+    def test_project_group_named_factory_is_refused(self):
+        (self.factory / "metrics.sh").write_text(
+            f"cat <<'EOF'\n{json.dumps({'groups': [group(name='Factory')]})}\nEOF\n", encoding="utf-8", newline="\n")
+        self.spec_writer()
+        job = self.sync()
+        self.assertIn("refused", job["metrics_error"])
+        self.assertIn("Factory", job["metrics_error"])
+        self.assertEqual([g["name"] for g in job["metrics"]["groups"]], ["Factory"])
+        res = self.run_bin("job", "advance", "001-fixture", "build")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual(self.read_job("001-fixture")["stage"], "build")
+
+    def test_factory_group_follows_project_groups(self):
+        (self.factory / "metrics.sh").write_text(
+            f"cat <<'EOF'\n{json.dumps(EXAMPLE_METRICS)}\nEOF\n", encoding="utf-8", newline="\n")
+        self.spec_writer()
+        job = self.sync()
+        self.assertIsNone(job["metrics_error"])
+        self.assertEqual(job["metrics"]["groups"][:-1], EXAMPLE_METRICS["groups"])
+        self.assertEqual(len(job["metrics"]["groups"]), 2)
+        self.factory_group(job)
 
 
 class QueueWorktreeCleanupTest(FactoryTreeTest):

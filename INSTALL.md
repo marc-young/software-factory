@@ -170,10 +170,13 @@ checkout. It prints one JSON object on stdout:
   shows the top 3 summed keys, and the job's drawer shows them all.
 - Limits: at most 5 groups, 12 metrics a group and 20 breakdown entries. Group
   names (unique within the output), metric keys and breakdown keys are strings
-  of 1 to 40 characters. No other keys, no floats, no booleans.
+  of 1 to 40 characters. No other keys, no floats, no booleans. The group name
+  `Factory` is reserved for the factory's own group, which `factory/bin/job`
+  adds after the script's groups.
 - The script has 60 seconds. On a non-zero exit, a timeout, output that isn't
   JSON or output that breaks a rule, the job gets `metrics: null` and a
-  one-line `metrics_error`. A failure never blocks a transition.
+  one-line `metrics_error`. A failure never blocks a transition, and leaves
+  the factory's own `Factory` group in place.
 - Each sync replaces the job's metrics, so an old job gets them the next time
   it syncs.
 - The files in the job folder were written by agents. Treat them as data:
