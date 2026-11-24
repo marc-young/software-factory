@@ -13,6 +13,7 @@ Usage:
   job merge <job>                APPROVE → sync with the base branch, gate if that changed it, merge the PR
   job feedback <job>             needs-human → build, with your feedback (stdin) as feedback-<k>.md
   job reject <job>               needs-info or needs-human → rejected, with your reason (stdin) as rejection.md
+  job review <job> <reviewer>    save a reviewer's review (stdin) as round-<N>/review-<reviewer>.md
   job agents <job> <json>        record the routed agent set (called by factory/bin/route)
   job sync <job>                 refresh reviews, gate and cost from the job's files
   job summary [<job>...]         table of jobs: issue, stage, PR, cost, time
@@ -904,6 +905,22 @@ def cmd_reject(job, text):
     print(f"{job['id']}: rejected")
 
 
+def cmd_review(job, reviewer, text):
+    if job["stage"] != "review":
+        die(f"{job['id']} is in {job['stage']}, not review")
+    routed = reviewers(job) if job["agents"] else []
+    if reviewer not in routed:
+        die(f"{reviewer!r} is not a routed reviewer of {job['id']}; routed: {', '.join(routed) or 'none'}")
+    verdict = text.split("\n", 1)[0].removesuffix("\r")
+    if verdict not in {"VERDICT: PASS", "VERDICT: CHANGES"}:
+        die(f"the first line must be exactly VERDICT: PASS or VERDICT: CHANGES, not {verdict!r}")
+    rd = round_dir(job)
+    rd.mkdir(parents=True, exist_ok=True)
+    path = rd / f"review-{reviewer}.md"
+    path.write_text(text if text.endswith("\n") else text + "\n")
+    print(f"{path.resolve().as_posix()}: {verdict}")
+
+
 def cmd_agents(job, spec):
     if job["stage"] != "intake" or (job["intake"] or {}).get("decision") != "ACCEPT":
         die(f"{job['id']}: route only an intake job that intake ACCEPTed")
@@ -953,6 +970,8 @@ def main(argv):
             cmd_feedback(resolve(args[0]), sys.stdin.read())
         elif cmd == "reject" and len(args) == 1:
             cmd_reject(resolve(args[0]), sys.stdin.read())
+        elif cmd == "review" and len(args) == 2:
+            cmd_review(resolve(args[0]), args[1], sys.stdin.read())
         elif cmd == "agents" and len(args) == 2:
             cmd_agents(sync(resolve(args[0])), args[1])
         elif cmd == "sync" and len(args) == 1:
