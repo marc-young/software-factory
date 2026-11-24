@@ -2,6 +2,7 @@
 
 import json
 import subprocess
+import time
 import unittest
 from pathlib import Path
 
@@ -88,6 +89,147 @@ class JobTest(FactoryTreeTest):
         self.assertIn("names no round", res.stderr)
         self.assertIn("round 2", res.stderr)
         self.assertEqual(self.read_job("001-fixture")["stage"], "build")
+
+
+EXAMPLE_METRICS = {"groups": [
+    {"name": "Habit hooks",
+     "metrics": {"caught": 7, "cleared": 7, "genuine": [5, 6], "runs": 3},
+     "card": ["cleared", "genuine"],
+     "breakdown": {"S3776": 3, "S138": 2}},
+]}
+
+
+def group(**fields):
+    return {"name": "g", "metrics": {"a": 1}, **fields}
+
+
+class MetricsTest(FactoryTreeTest):
+    """`job sync` runs an optional factory/metrics.sh and stores its validated output."""
+
+    def setUp(self):
+        super().setUp()
+        self.make_job("001-fixture", stage="spec")
+        (self.jobs / "001-fixture" / "spec.md").write_text("# Spec\n", encoding="utf-8")
+        self.script = self.factory / "metrics.sh"
+
+    def stub(self, body):
+        self.script.write_text(body, encoding="utf-8", newline="\n")
+
+    def stub_output(self, data):
+        self.stub(f"cat <<'EOF'\n{json.dumps(data)}\nEOF\n")
+
+    def sync(self):
+        res = self.run_bin("job", "sync", "001-fixture")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        return self.read_job("001-fixture")
+
+    def assert_fails(self, needle=""):
+        job = self.sync()
+        self.assertIsNone(job["metrics"])
+        error = job["metrics_error"]
+        self.assertTrue(error, job)
+        self.assertNotIn("\n", error)
+        self.assertLessEqual(len(error), 200)
+        self.assertIn(needle, error)
+        return error
+
+    def assert_advance_succeeds(self):
+        res = self.run_bin("job", "advance", "001-fixture", "build")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        job = self.read_job("001-fixture")
+        self.assertEqual(job["stage"], "build")
+        self.assertIsNone(job["metrics"])
+        self.assertTrue(job["metrics_error"])
+
+    def test_valid_output_is_stored(self):
+        self.stub_output(EXAMPLE_METRICS)
+        job = self.sync()
+        self.assertEqual(job["metrics"], EXAMPLE_METRICS)
+        self.assertIsNone(job["metrics_error"])
+
+    def test_script_gets_absolute_job_folder_and_runs_in_main_checkout(self):
+        # pwd -W: Git Bash's Windows form of the working directory, so Python can compare it.
+        self.stub('printf \'%s\' "$1" > "$1/arg.txt"\n'
+                  '(pwd -W 2>/dev/null || pwd) > "$1/cwd.txt"\n'
+                  'printf \'{"groups": []}\'\n')
+        job = self.sync()
+        self.assertEqual(job["metrics"], {"groups": []})
+        folder = self.jobs / "001-fixture"
+        arg = (folder / "arg.txt").read_text(encoding="utf-8")
+        self.assertTrue(Path(arg).is_absolute(), arg)
+        self.assertEqual(Path(arg).resolve(), folder.resolve())
+        cwd = (folder / "cwd.txt").read_text(encoding="utf-8").strip()
+        self.assertEqual(Path(cwd).resolve(), self.factory.parent.resolve())
+
+    def test_no_script_gives_no_metrics_and_no_error(self):
+        job = self.sync()
+        self.assertIsNone(job["metrics"])
+        self.assertIsNone(job["metrics_error"])
+
+    def test_nonzero_exit(self):
+        self.stub("exit 3\n")
+        self.assertIn("3", self.assert_fails("exited"))
+        self.assert_advance_succeeds()
+
+    def test_timeout_kills_script_and_its_children(self):
+        self.env["FACTORY_METRICS_TIMEOUT"] = "1"
+        self.stub("sleep 30 &\nsleep 30\n")
+        start = time.monotonic()
+        self.assert_fails("within")
+        self.assert_advance_succeeds()
+        self.assertLess(time.monotonic() - start, 15)
+
+    def test_output_that_isnt_json(self):
+        self.stub("echo not json\n")
+        self.assert_fails("JSON")
+        self.assert_advance_succeeds()
+
+    def test_over_limit_output(self):
+        self.stub_output({"groups": [group(metrics={f"m{i}": i for i in range(13)})]})
+        self.assert_fails("groups[0].metrics has 13 entries (max 12)")
+        self.assert_advance_succeeds()
+
+    def test_refusals(self):
+        cases = {
+            "6 groups": {"groups": [group(name=f"g{i}") for i in range(6)]},
+            "13 metrics": {"groups": [group(metrics={f"m{i}": 1 for i in range(13)})]},
+            "21 breakdown entries": {"groups": [group(breakdown={f"b{i}": 1 for i in range(21)})]},
+            "41-character name": {"groups": [group(name="x" * 41)]},
+            "empty key": {"groups": [group(metrics={"": 1})]},
+            "num > den": {"groups": [group(metrics={"r": [3, 2]})]},
+            "negative count": {"groups": [group(metrics={"a": -1})]},
+            "card key missing": {"groups": [group(card=["b"])]},
+            "boolean value": {"groups": [group(metrics={"a": True})]},
+            "float value": {"groups": [group(metrics={"a": 1.5})]},
+            "unknown top-level key": {"groups": [], "extra": 1},
+            "unknown group key": {"groups": [group(colour="red")]},
+            "duplicate group name": {"groups": [group(), group()]},
+        }
+        for why, data in cases.items():
+            with self.subTest(why):
+                self.stub_output(data)
+                self.assert_fails("refused")
+
+    def test_nan_is_refused(self):
+        self.stub('echo \'{"groups": [{"name": "g", "metrics": {"a": NaN}}]}\'\n')
+        self.assert_fails("refused")
+
+    def test_limits_are_inclusive(self):
+        data = {"groups": [group(name=f"{i}" * 40, metrics={f"m{j}": [0, 0] for j in range(12)},
+                                 breakdown={f"b{j}": 0 for j in range(20)}, card=["m0", "m11"])
+                           for i in range(5)]}
+        self.stub_output(data)
+        job = self.sync()
+        self.assertIsNone(job["metrics_error"])
+        self.assertEqual(job["metrics"], data)
+
+    def test_success_clears_earlier_error(self):
+        self.stub("exit 1\n")
+        self.assert_fails()
+        self.stub_output(EXAMPLE_METRICS)
+        job = self.sync()
+        self.assertEqual(job["metrics"], EXAMPLE_METRICS)
+        self.assertIsNone(job["metrics_error"])
 
 
 class QueueWorktreeCleanupTest(FactoryTreeTest):
