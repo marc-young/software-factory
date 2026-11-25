@@ -9,6 +9,7 @@
 .claude/agents/reviewer-ux.md
 .claude/agents/reviewer-ui.md
 .claude/agents/approver.md
+.claude/agents/diagnostician.md
 factory/config.json
 factory/bin/job
 factory/bin/gate

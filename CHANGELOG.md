@@ -7,6 +7,19 @@ This file is not shipped: `factory/bin/update` reads it from the upstream
 commits it fetches and prints the manual steps of every entry that is new since
 the project's `factory/UPSTREAM`. See "Writing a changelog entry" in INSTALL.md.
 
+## #63: Diagnose flagged health patterns and propose fixes
+
+`/factory diagnose` spawns a new `diagnostician` agent for each pattern that
+`factory/bin/health` flags. It writes a diagnosis to `factory/health/diagnoses/`,
+and `factory/bin/health propose` files its fix as an issue labelled
+`factory:proposed`, never `factory`: add `factory` yourself to build one.
+`health.max_open_proposals` (default 2) caps the open proposals.
+
+### Manual steps
+
+- Add `/factory/health/` to `.gitignore`: diagnoses quote transcripts and tool
+  output.
+
 ## #62: Allow factory/bin/health in the unattended-run allowlist
 
 `/factory run` now runs `factory/bin/health` at the end of every run (#61), so

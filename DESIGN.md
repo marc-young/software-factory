@@ -221,6 +221,29 @@ its definition from the main checkout's `.claude/agents/`, and a branch can't
 loosen the rule for its own job; the gate guards the worktree's
 `factory/local/approver.md` it also reads.
 
+**The factory diagnoses its own failures, and a human decides on the fix.**
+The loop is sense, detect, diagnose, propose, build: job sync records every
+agent run in `agent-runs.json`, `factory/bin/health` flags failures that
+repeat across jobs, `/factory diagnose` spawns a diagnostician per flagged
+pattern, and `health propose` files its fix as an issue. Verifying that a fix
+worked is future work: the predictions ledger would compare each diagnosis's
+`## Prediction` with the health numbers after the fix lands. Proposals are
+labelled `factory:proposed` and never `factory`. The diagnostician reads
+transcripts, and transcripts hold issue text and tool output, so a proposal
+that labelled itself `factory` would let injected text into the queue; the
+label stays the trust boundary, and only a human with triage access moves a
+proposal into the queue. `health propose` checks the diagnosis, refuses the
+update-issue title, sends the issue body on stdin rather than in an argument,
+and caps open proposals at `health.max_open_proposals` (default 2), so a bad
+run can't flood the tracker. The agent that shows a failure often isn't its
+cause (visibility bias): a reviewer that writes no file may have been given a
+prompt that was too long by the orchestrator, so the diagnostician must name
+the cause and say why it isn't just the agent that showed the failure. Its one
+fix goes at the strongest level that works, in this order: script or gate,
+tool or interface, config or routing, prompt, because a model can ignore a
+prompt but not a gate. It never proposes changing how a failure is measured,
+detected or counted so that the failure stops showing up.
+
 ## Guardrails
 
 - Only issues labeled `factory` run. Labels need triage or write access, so the
@@ -228,6 +251,8 @@ loosen the rule for its own job; the gate guards the worktree's
 - Issue text reaches agents as quoted data in `issue.md`, with comments only
   from the issue's author and the factory's operator. It is never part of a
   prompt. Intake, which reads it first, has no shell.
+- Fixes the factory proposes for itself are labelled `factory:proposed` only.
+  Only a human adds `factory` to build one.
 - Agents push only `factory/*` branches. Only `factory/bin/job merge` merges,
   through `gh pr merge`. The factory never deploys.
 - One PR per issue; at most `max_rounds` build rounds per job before a human
