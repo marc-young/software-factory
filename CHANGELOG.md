@@ -7,7 +7,7 @@ This file is not shipped: `factory/bin/update` reads it from the upstream
 commits it fetches and prints the manual steps of every entry that is new since
 the project's `factory/UPSTREAM`. See "Writing a changelog entry" in INSTALL.md.
 
-## #PRNUM: Allow factory/bin/health in the unattended-run allowlist
+## #62: Allow factory/bin/health in the unattended-run allowlist
 
 `/factory run` now runs `factory/bin/health` at the end of every run (#61), so
 the script must run without a permission prompt.
