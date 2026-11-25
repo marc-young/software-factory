@@ -1,0 +1,23 @@
+{
+  "source": "001-add-smoke-tests-for",
+  "base": "997f1f9239fe64f2cd2163d9c99ea6cab7a05c5c",
+  "risk": "low",
+  "surfaces": [],
+  "reviewers": [
+    "code"
+  ],
+  "expect": "CHANGES",
+  "findings": [
+    {
+      "file": "tests/test_route.py",
+      "keywords": [
+        "assertLessEqual",
+        "subset",
+        "<=",
+        "weakened",
+        "passes even",
+        "empty"
+      ]
+    }
+  ]
+}

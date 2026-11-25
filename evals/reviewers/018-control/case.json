@@ -1,0 +1,14 @@
+{
+  "source": "018-skip-the-merge-gate",
+  "base": "0890e4013489b20a01fb2d8920780d630617c208",
+  "risk": "medium",
+  "surfaces": [
+    "security"
+  ],
+  "reviewers": [
+    "code",
+    "security"
+  ],
+  "expect": "PASS",
+  "findings": []
+}

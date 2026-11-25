@@ -293,5 +293,62 @@ class GradeTest(EvalTreeTest):
         self.assertEqual(res.stderr.strip(), f"grade: no prepared cases in {self.root.as_posix()}")
 
 
+class RealCasesTest(unittest.TestCase):
+    """The cases in this repo's evals/reviewers/: well-formed, routable, and each patch applies at its base."""
+
+    CASES = REPO / "evals" / "reviewers"
+    KEYS = {"source", "base", "risk", "surfaces", "reviewers", "expect", "findings"}
+
+    def setUp(self):
+        self.config = json.loads((REPO / "factory" / "config.json").read_text(encoding="utf-8"))
+        self.cases = sorted(p for p in self.CASES.iterdir() if p.is_dir())
+
+    def load(self, case):
+        for name in ("case.json", "diff.patch", "spec.md"):
+            path = case / name
+            self.assertTrue(path.is_file() and path.stat().st_size > 0, f"{case.name}: {name} is missing or empty")
+        return json.loads((case / "case.json").read_text(encoding="utf-8"))
+
+    def test_has_cases(self):
+        self.assertTrue(self.cases)
+
+    def test_case_json(self):
+        for case in self.cases:
+            with self.subTest(case=case.name):
+                c = self.load(case)
+                self.assertEqual(set(c), self.KEYS)
+                self.assertRegex(c["base"], r"^[0-9a-f]{40}$")
+                self.assertIn(c["risk"], self.config["routing"])
+                routed = set(self.config["routing"][c["risk"]])
+                for surface in c["surfaces"]:
+                    self.assertIn(surface, self.config["surface_reviewers"])
+                    routed.update(self.config["surface_reviewers"][surface])
+                self.assertTrue(c["reviewers"])
+                self.assertLessEqual(set(c["reviewers"]), routed)
+                self.assertIn(c["expect"], ("PASS", "CHANGES"))
+                if c["expect"] == "PASS":
+                    self.assertEqual(c["findings"], [])
+                    continue
+                self.assertTrue(c["findings"])
+                for finding in c["findings"]:
+                    self.assertIsInstance(finding["file"], str)
+                    self.assertTrue(finding["file"])
+                    self.assertIsInstance(finding["keywords"], list)
+                    self.assertTrue(finding["keywords"])
+                    for keyword in finding["keywords"]:
+                        self.assertIsInstance(keyword, str)
+                        self.assertTrue(keyword)
+
+    def test_patch_applies_at_base(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for case in self.cases:
+                with self.subTest(case=case.name):
+                    c = self.load(case)
+                    env = dict(os.environ, GIT_INDEX_FILE=str(Path(tmp) / f"{case.name}.index"))
+                    for args in (["read-tree", c["base"]], ["apply", "--cached", "--check", str(case / "diff.patch")]):
+                        res = subprocess.run(["git", *args], cwd=REPO, env=env, capture_output=True, text=True)
+                        self.assertEqual(res.returncode, 0, f"{case.name}: git {args[0]}: {res.stderr.strip()}")
+
+
 if __name__ == "__main__":
     unittest.main()
