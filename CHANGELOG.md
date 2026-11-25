@@ -7,6 +7,17 @@ This file is not shipped: `factory/bin/update` reads it from the upstream
 commits it fetches and prints the manual steps of every entry that is new since
 the project's `factory/UPSTREAM`. See "Writing a changelog entry" in INSTALL.md.
 
+## #74: Let diagnoses propose project-owned local rules, applied by `health apply`
+
+A diagnosis now has a `SCOPE: project | factory` header line; one without it
+reads as `factory` and files as before. A `SCOPE: project` diagnosis ends with
+`## Local change` instead of `## Issue`: fenced blocks, each naming its target,
+`factory/local/<agent>.md` (marked text to append) or
+`factory/config.local.json` (a JSON object to merge). `health propose` refuses
+it, and `/factory diagnose` reports it for you to apply with
+`factory/bin/health apply <diagnosis>`, which shows the diff, asks, and commits
+on the current branch. The orchestrator never runs `apply`.
+
 ## #63: Diagnose flagged health patterns and propose fixes
 
 `/factory diagnose` spawns a new `diagnostician` agent for each pattern that
