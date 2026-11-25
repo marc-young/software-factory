@@ -494,6 +494,49 @@ class AgentRunsTest(FactoryTreeTest):
         self.assertEqual(group["breakdown"]["denials reviewer-ui/sonnet"], 2)
         self.assertEqual(group["breakdown"]["tool errors reviewer-ui/sonnet"], 3)
 
+    def test_denial_phrase_after_the_first_line_is_no_denial(self):
+        self.transcript("u1", "reviewer-ui", [
+            self.prompt("Review round 1."),
+            assistant(1, tool("t1", "Bash", command="git diff")),
+            result(2, "t1", True, "Exit code 1\ndiff --git a/DESIGN.md b/DESIGN.md\n"
+                                  "+ ... denied by the Claude Code auto mode classifier ..."),
+            handback(3, "h1", "VERDICT: PASS"),
+        ])
+        self.sync()
+        [row] = self.runs()
+        self.assertEqual((row["tool_errors"], row["denials"]), (1, 0))
+
+    def test_denial_with_and_without_error_prefix(self):
+        reason = "Permission for this action was denied by the Claude Code auto mode classifier. Reason: no.\nMore."
+        for text in (reason, "Error: " + reason):
+            with self.subTest(text=text[:10]):
+                self.transcript("u1", "reviewer-ui", [
+                    self.prompt("Review round 1."),
+                    assistant(1, tool("t1", "Bash", command="npm run dev")),
+                    result(2, "t1", True, text),
+                    handback(3, "h1", "VERDICT: PASS"),
+                ])
+                self.sync()
+                [row] = self.runs()
+                self.assertEqual((row["tool_errors"], row["denials"]), (1, 1))
+
+    def test_list_denial_counts_only_on_the_first_line(self):
+        cases = [([{"type": "text", "text": "Permission for this command was denied by a built-in"},
+                   {"type": "text", "text": "Claude Code safety check"}], 1),
+                 ([{"type": "text", "text": "Exit code 1\n+ quoted"},
+                   {"type": "text", "text": "denied by a built-in Claude Code safety check"}], 0)]
+        for content, denials in cases:
+            with self.subTest(denials=denials):
+                self.transcript("u1", "reviewer-ui", [
+                    self.prompt("Review round 1."),
+                    assistant(1, tool("t1", "Bash", command="git diff")),
+                    result(2, "t1", True, content),
+                    handback(3, "h1", "VERDICT: PASS"),
+                ])
+                self.sync()
+                [row] = self.runs()
+                self.assertEqual((row["tool_errors"], row["denials"]), (1, denials))
+
     def test_successful_result_quoting_a_denial_counts_nothing(self):
         self.spec_writer()
         path = self.subagents / "agent-a1.jsonl"

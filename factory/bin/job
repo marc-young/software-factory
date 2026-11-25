@@ -573,7 +573,9 @@ def read_run(job, path):
                         out = b.get("content")
                         if isinstance(out, list):
                             out = " ".join(c.get("text", "") for c in out if isinstance(c, dict))
-                        denials += isinstance(out, str) and any(p in out for p in DENIAL_PHRASES)
+                        if isinstance(out, str):
+                            head = out.removeprefix("Error: ").split("\n", 1)[0]
+                            denials += any(p in head for p in DENIAL_PHRASES)
             text = content if isinstance(content, str) else " ".join(b.get("text", "") for b in blocks)
             if i > 0 and text.startswith(RESUME_PREFIXES):
                 resumes.append(i)
