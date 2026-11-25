@@ -23,9 +23,27 @@ routing the model), `reviewers` (the reviewers it is for), `expect` (`PASS` or
 `CHANGES`) and, for `CHANGES`, `findings`: each a `file` and the `keywords` one
 finding must name, at least one of them.
 
-To add a case, make the folder, write `case.json`, run
+A case is one of three kinds:
+
+- A real miss: a reviewed round that a reviewer passed although it had a bug.
+- A planted bug: the diff of a job that merged clean, plus one hidden defect,
+  with `expect: CHANGES` and one finding for the defect.
+- A control: the same job's diff unchanged, with `expect: PASS` and
+  `findings: []`. A `CHANGES` on it is a false alarm.
+
+To add a real miss, make the folder, write `case.json`, run
 `git diff --binary <base> <head> > evals/reviewers/<case>/diff.patch`, and copy
 the job's `spec.md` from `factory/jobs/<job-id>/` in the main checkout.
+
+To add a planted bug and its control, take the job's PR merge commit
+`<merge>` on `main`. The base of both is `<merge>^1`. The control's patch is
+`git diff --binary <merge>^1 <merge>`. For the planted case, check out
+`<merge>` in a temporary worktree outside the repo, plant the defect, write
+`git diff --binary <merge>^1` to its `diff.patch`, and remove the worktree.
+Both copy the job's `spec.md` unchanged. Nothing in a planted patch or spec may
+hint at the defect: no comment, name, string or wording. Only the folder name
+(`<job-number>-<defect>`, and `<job-number>-control` for the control) may
+describe it.
 
 - `evals/bin/prepare <case> [<reviewer>]` builds a fake main checkout and a
   detached worktree for the case under `<temp>/factory-evals/` and prints the

@@ -27,7 +27,7 @@ skim a job on the dashboard and read the detail only where it matters.
 | Resume time | `factory/bin/resume-at` | Reads `limits.json` and prints when to resume. The orchestrator books a one-shot `/factory run` in its own session at that time. |
 | Update | `factory/bin/update` | Merges a new software-factory version into the project on a `factory-update/<short-sha>` branch, using the files in `factory/manifest.txt` and the base commit in `factory/UPSTREAM`. Gate-protected files it prints as `manual` and leaves alone. It prints the manual steps of the new entries in upstream's `CHANGELOG.md`, which stays upstream and is read from the fetched commit. `--check` files an update issue when upstream is newer; `--pr` pushes the branch and opens a PR for it. |
 | Health | `factory/bin/health` | Adds up agent failures from each job's `agent-runs.json` and files across the last jobs, and flags the agent/model/failure-kind rows that repeat across jobs. Read-only; the orchestrator prints it at the end of `/factory run`. |
-| Reviewer evals | `evals/` | Test cases from past reviewer misses, plus `prepare` and `grade`, for measuring the reviewers. Run with `/factory eval reviewers`. Only in software-factory; not shipped. |
+| Reviewer evals | `evals/` | Test cases from past reviewer misses, planted bugs and clean controls, plus `prepare` and `grade`, for measuring the reviewers. Run with `/factory eval reviewers`. Only in software-factory; not shipped. |
 | Checks | `factory/checks.sh` | The repo's test, lint, typecheck and build commands. The only repo-specific script. |
 | Exit | the PR | Every job ends as a PR that closes its issue. Merging it is the approval. |
 
@@ -194,8 +194,11 @@ merges rows by agent id and never drops one whose transcript is gone. As for
 cost, the transcript format isn't a documented interface; a read failure only
 adds an `agent runs:` note to `metrics_error` and never blocks a transition.
 
-**Reviewer evals replay real misses.** Each case in `evals/reviewers/` is a
-patch and spec that a reviewer once passed although it had a bug.
+**Reviewer evals replay real misses.** A case in `evals/reviewers/` is a patch
+and spec: a real miss that a reviewer once passed although it had a bug, a
+planted bug (a clean job's diff plus one hidden defect), or a control (a clean
+job's diff unchanged, which expects `PASS`). The controls catch a reviewer that
+asks for changes on everything: each `CHANGES` on one is a false alarm.
 `/factory eval reviewers` runs the reviewers on them and grades the result.
 The orchestrator spawns the reviewers, as for a job, because Claude Code has no
 headless sessions a script could start. Grading is keyword matching on the
