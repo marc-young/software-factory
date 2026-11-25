@@ -292,7 +292,9 @@ from the main checkout, and they hold no concurrency slot.
    printed issue number.
 4. Wait for all of them. Don't resume or re-run a reviewer that saved no
    review: grade reports it as `no review`.
-5. Run `evals/bin/grade` and print its output.
+5. Run `evals/bin/grade` and print its output. To record a new baseline, run
+   `evals/bin/grade --save` and commit `evals/reviewers/baseline.md` in a
+   direct PR.
 6. Run `evals/bin/prepare --clean`.
 
 ## /factory diagnose

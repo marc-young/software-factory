@@ -207,6 +207,8 @@ need its own evals. `evals/bin/prepare` puts each case in the system temp
 folder behind a fake main checkout, a copy of `factory/bin/` holding the eval
 job, so the reviewers run unchanged, save through their usual
 `factory/bin/job review`, and never see `evals/` or a hint that this is a test.
+The committed baseline pins the definitions and models it measured, so a later
+prompt or routing change can be compared with it.
 
 **The factory doesn't approve changes to its own judges.** The approver
 escalates any change to how the factory judges or measures itself: the
