@@ -169,8 +169,9 @@ break this.
 the job's `agent-runs.json`: its agent type, model, round, tool calls, resumes,
 tool errors, denials, how it ended, for a reviewer the verdict it replied with
 and, for the ux and ui reviewers, the `LOOKED AT` value of their review. A
-denial is an errored tool result whose text holds one of the fixed phrases in
-`DENIAL_PHRASES`, such as `denied by the Claude Code auto mode classifier`;
+denial is an errored tool result whose first line of text, after an optional
+leading `Error: `, holds one of the fixed phrases in `DENIAL_PHRASES`, such as
+`denied by the Claude Code auto mode classifier`;
 every denial is a tool error too. From those rows and the job's review, gate
 and feedback files it adds a built-in "Factory" metrics group after the
 project's: `no-result`, `recovered`, `abnormal ends`, `changes asked`,
