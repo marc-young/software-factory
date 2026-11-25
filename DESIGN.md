@@ -181,6 +181,19 @@ merges rows by agent id and never drops one whose transcript is gone. As for
 cost, the transcript format isn't a documented interface; a read failure only
 adds an `agent runs:` note to `metrics_error` and never blocks a transition.
 
+**The factory doesn't approve changes to its own judges.** The approver
+escalates any change to how the factory judges or measures itself: the
+reviewer and approver definitions, the factory skill, `factory/bin/gate` and
+`factory/bin/route`, the move and agent-measurement code in `factory/bin/job`,
+and, once they exist, `factory/bin/health`, `evals/` and the predictions
+ledger. This is an escalation and not a gate failure because a gate failure
+would stop the factory from ever improving its judges, while escalating keeps
+the factory building those changes and puts a human on the merge. The
+orchestrator spawns the approver from the main checkout, so Claude Code loads
+its definition from the main checkout's `.claude/agents/`, and a branch can't
+loosen the rule for its own job; the gate guards the worktree's
+`factory/local/approver.md` it also reads.
+
 ## Guardrails
 
 - Only issues labeled `factory` run. Labels need triage or write access, so the
