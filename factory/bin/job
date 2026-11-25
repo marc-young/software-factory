@@ -504,6 +504,9 @@ REQUIRED_FILES = {"intake": "intake.md", "spec-writer": "spec.md", "builder": "b
                   "approver": "decision.md"}
 RESUME_PREFIXES = ("Job:", "The coordinator sent a message while you were working:\nJob:")
 VERDICT_IN_REPLY = re.compile(r"^VERDICT:\s*(PASS|CHANGES)", re.M)
+DENIAL_PHRASES = ["denied by the permission classifier", "denied by the Claude Code auto mode classifier",
+                  "denied by a built-in Claude Code safety check"]
+LOOKS_AT_PAGES = {"reviewer-ux", "reviewer-ui"}
 
 
 def file_verdict(path):
@@ -538,6 +541,7 @@ def read_run(job, path):
     rnd = int(m.group(1)) if m else None
 
     models, calls, results, handbacks, resumes = {}, [], {}, [], []
+    tool_errors = denials = 0
     last_assistant = None
     for i, entry in enumerate(entries):
         msg = entry.get("message")
@@ -560,6 +564,12 @@ def read_run(job, path):
             for b in blocks:
                 if b.get("type") == "tool_result":
                     results[b.get("tool_use_id")] = b.get("is_error") is True
+                    if b.get("is_error") is True:
+                        tool_errors += 1
+                        out = b.get("content")
+                        if isinstance(out, list):
+                            out = " ".join(c.get("text", "") for c in out if isinstance(c, dict))
+                        denials += isinstance(out, str) and any(p in out for p in DENIAL_PHRASES)
             text = content if isinstance(content, str) else " ".join(b.get("text", "") for b in blocks)
             if i > 0 and text.startswith(RESUME_PREFIXES):
                 resumes.append(i)
@@ -607,12 +617,17 @@ def read_run(job, path):
         m = VERDICT_IN_REPLY.search(handbacks[-1][2])
         verdict = m.group(1) if m else None
 
+    looked_at = None
+    if agent in LOOKS_AT_PAGES and file and (job_dir(job["id"]) / file).exists():
+        looked_at = header(job_dir(job["id"]) / file).get("LOOKED AT")
+
     stamps = [e["timestamp"] for e in entries if "timestamp" in e]
     return {
         "id": agent_id, "agent": agent, "model": max(counts, key=counts.get) if counts else None,
         "round": rnd, "started": stamps[0] if stamps else None, "ended": stamps[-1] if stamps else None,
         "tool_calls": len({b.get("id") for _, b in calls}), "resumes": len(resumes), "file": file,
         "file_first_try": first_try, "recovered": recovered, "end": end, "verdict": verdict,
+        "tool_errors": tool_errors, "denials": denials, "looked_at": looked_at,
     }
 
 
@@ -649,6 +664,13 @@ def factory_group(job, rows):
 
     for r in missed:
         add(f"no-result {r['agent'] or '?'}/{short_model(r['model'])}")
+    for r in rows:
+        who = f"{r['agent'] or '?'}/{short_model(r['model'])}"
+        add(f"denials {who}", r.get("denials") or 0)
+        add(f"tool errors {who}", r.get("tool_errors") or 0)
+    nothing = [r for r in rows if (r.get("looked_at") or "").startswith("nothing")]
+    for r in nothing:
+        add(f"looked at nothing {r['agent'] or '?'}/{short_model(r['model'])}")
     abnormal = [r for r in rows if r["end"] != "handback"]
     for r in abnormal:
         add(f"end {r['end']}")
@@ -666,12 +688,19 @@ def factory_group(job, rows):
         if r["verdict"] and r["file"]:
             v = file_verdict(d / r["file"])
             mismatch += bool(v and v != r["verdict"])
+    gates = [header(p).get("GATE") for p in sorted(d.glob("round-*/checks.md"))
+             if re.fullmatch(r"round-\d+", p.parent.name)]
     group = {"name": FACTORY_GROUP, "metrics": {
         "no-result": [len(missed), len(tried)],
         "recovered": [sum(r["recovered"] is True for r in missed), len(missed)],
         "abnormal ends": len(abnormal),
         "changes asked": [verdicts.count("CHANGES"), len(verdicts)],
         "verdict mismatch": mismatch,
+        "denials": sum(r.get("denials") or 0 for r in rows),
+        "tool errors": sum(r.get("tool_errors") or 0 for r in rows),
+        "looked at nothing": len(nothing),
+        "gate fails": [gates.count("FAIL"), len(gates)],
+        "escapes": len(list(d.glob("feedback-*.md"))),
     }, "card": ["no-result"]}
     top = sorted(((k, v) for k, v in breakdown.items() if v), key=lambda kv: (-kv[1], kv[0]))
     if top:
