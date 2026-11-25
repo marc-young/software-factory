@@ -1,2 +1,4 @@
 *.sh text eol=lf
 factory/bin/* text eol=lf
+evals/reviewers/*/diff.patch -text
+evals/bin/* text eol=lf
