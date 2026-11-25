@@ -258,13 +258,14 @@ Each job works in its own git worktree, a full checkout of the repo at
 read `.gitignore` sees those copies too; exclude `.worktrees/` in its config.
 ```
 
-**`.gitignore`.** Append these four lines:
+**`.gitignore`.** Append these five lines:
 
 ```gitignore
 /factory/jobs/
 /.worktrees/
 /factory/limits.json
 /factory/resume.off
+/factory/health/
 ```
 
 `factory/jobs/` is runtime state (job metadata, specs, reviews, check logs)
@@ -272,23 +273,25 @@ local to the machine running the factory. Each job's worktree is a full
 checkout in `.worktrees/<job-id>`. `factory/limits.json` is the latest limit
 usage that `factory/bin/statusline` saves for the dashboard and
 `factory/bin/resume-at`. `factory/resume.off` is the off switch for the
-automatic restart (step 4). None of them belongs in the repo.
+automatic restart (step 4). `factory/health/` holds the diagnoses that
+`/factory diagnose` writes, which quote transcripts and tool output. None of
+them belongs in the repo.
 Everything you copied in step 1 does: the skill in `.claude/skills/factory/`,
 the agents in `.claude/agents/`, `.claude/settings.json` and the rest of
-`factory/` are part of the project and get committed, so ignore only these four
+`factory/` are part of the project and get committed, so ignore only these five
 paths, never `.claude/` or `factory/`.
 
 Then run `git check-ignore --no-index factory/bin/job`. If it prints nothing, you're done:
 add nothing more. If it prints the path, an existing rule in the project (for
 example `bin/` or Visual Studio's `[Bb]in/`) hides the factory scripts. Add
-these two lines below the four factory lines:
+these two lines below the five factory lines:
 
 ```gitignore
 # keep the factory scripts: an earlier rule ignores bin/
 !/factory/bin/
 ```
 
-This negation is the one exception to "only these four paths": it un-ignores
+This negation is the one exception to "only these five paths": it un-ignores
 `factory/bin/` rather than ignoring anything. Run the check again; it must
 print nothing.
 
@@ -313,8 +316,8 @@ gh label create factory:needs-human --color D93F0B --description "The factory ne
    `python3 -m json.tool factory/config.local.json` if that file exists.
 5. No file in `.claude/agents/` differs from the source: project additions
    belong in `factory/local/`.
-6. `git check-ignore factory/jobs/x .worktrees/x factory/limits.json factory/resume.off`
-   prints all four paths, `git check-ignore --no-index factory/bin/job` prints nothing, and
+6. `git check-ignore factory/jobs/x .worktrees/x factory/limits.json factory/resume.off factory/health/x`
+   prints all five paths, `git check-ignore --no-index factory/bin/job` prints nothing, and
    `git status --porcelain --untracked-files=all` lists every file in
    `factory/manifest.txt`, plus `factory/checks.sh` and `factory/UPSTREAM`, as
    committable.
