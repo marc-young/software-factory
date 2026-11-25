@@ -329,8 +329,8 @@ def tool(id, name, **input):
     return {"type": "tool_use", "id": id, "name": name, "input": input}
 
 
-def result(n, id, is_error=False):
-    return user(n, [{"type": "tool_result", "tool_use_id": id, "is_error": is_error, "content": "ok"}])
+def result(n, id, is_error=False, content="ok"):
+    return user(n, [{"type": "tool_result", "tool_use_id": id, "is_error": is_error, "content": content}])
 
 
 def handback(n, id, message="done"):
@@ -408,10 +408,12 @@ class AgentRunsTest(FactoryTreeTest):
             "id": "a1", "agent": "spec-writer", "model": "claude-sonnet-5-5", "round": None,
             "started": stamp(0), "ended": stamp(5), "tool_calls": 2, "resumes": 0, "file": "spec.md",
             "file_first_try": True, "recovered": None, "end": "handback", "verdict": None,
+            "tool_errors": 0, "denials": 0, "looked_at": None,
         }])
         self.assertEqual(self.factory_group(job), {"name": "Factory", "metrics": {
             "no-result": [0, 1], "recovered": [0, 0], "abnormal ends": 0,
-            "changes asked": [0, 0], "verdict mismatch": 0,
+            "changes asked": [0, 0], "verdict mismatch": 0, "denials": 0, "tool errors": 0,
+            "looked at nothing": 0, "gate fails": [0, 0], "escapes": 0,
         }, "card": ["no-result"]})
 
     def test_reviewer_saves_review_after_resume(self):
@@ -470,6 +472,72 @@ class AgentRunsTest(FactoryTreeTest):
         self.assertEqual(group["metrics"]["changes asked"], [1, 1])
         self.assertEqual(group["metrics"]["no-result"], [0, 1])
         self.assertEqual(group["breakdown"], {"changes code": 1})
+
+    def test_denials_and_tool_errors(self):
+        self.transcript("u1", "reviewer-ui", [
+            self.prompt("Review round 1."),
+            assistant(1, tool("t1", "Bash", command="npm run dev")),
+            result(2, "t1", True, "Permission for this action was denied by the Claude Code auto mode classifier."),
+            assistant(3, tool("t2", "Bash", command="rm -rf .git")),
+            result(4, "t2", True, [{"type": "text", "text": "Permission for this command was"},
+                                   {"type": "text", "text": "denied by a built-in Claude Code safety check"}]),
+            assistant(5, tool("t3", "Read", file_path="missing.md")),
+            result(6, "t3", True, "File does not exist."),
+            assistant(7, tool("t4", "Read", file_path="spec.md")),
+            result(8, "t4", False, "Real denials say: denied by the Claude Code auto mode classifier"),
+            handback(9, "h1", "VERDICT: PASS"),
+        ])
+        group = self.factory_group(self.sync())
+        [row] = self.runs()
+        self.assertEqual((row["tool_errors"], row["denials"], row["looked_at"]), (3, 2, None))
+        self.assertEqual((group["metrics"]["denials"], group["metrics"]["tool errors"]), (2, 3))
+        self.assertEqual(group["breakdown"]["denials reviewer-ui/sonnet"], 2)
+        self.assertEqual(group["breakdown"]["tool errors reviewer-ui/sonnet"], 3)
+
+    def test_successful_result_quoting_a_denial_counts_nothing(self):
+        self.spec_writer()
+        path = self.subagents / "agent-a1.jsonl"
+        path.write_text(path.read_text(encoding="utf-8").replace(
+            '"content": "ok"', '"content": "denied by the Claude Code auto mode classifier"'), encoding="utf-8")
+        group = self.factory_group(self.sync())
+        [row] = self.runs()
+        self.assertEqual((row["tool_errors"], row["denials"]), (0, 0))
+        self.assertEqual((group["metrics"]["denials"], group["metrics"]["tool errors"]), (0, 0))
+        self.assertNotIn("breakdown", group)
+
+    def test_looked_at(self):
+        self.spec_writer()
+        self.transcript("x1", "reviewer-ux", [self.prompt("Review round 1."), handback(1, "h1", "VERDICT: PASS")])
+        self.transcript("y1", "reviewer-ui", [self.prompt("Review round 1."), handback(2, "h2", "VERDICT: PASS")])
+        self.write_file("round-1/review-ux.md", "VERDICT: PASS\nLOOKED AT: nothing (no dev server)\n\nNo page.\n", at=1)
+        self.write_file("round-1/review-ui.md", "VERDICT: PASS\nLOOKED AT: /dashboard.html, /jobs  \n\nFine.\n", at=2)
+        group = self.factory_group(self.sync())
+        looked = {r["agent"]: r["looked_at"] for r in self.runs()}
+        self.assertEqual(looked, {"spec-writer": None, "reviewer-ux": "nothing (no dev server)",
+                                  "reviewer-ui": "/dashboard.html, /jobs"})
+        self.assertEqual(group["metrics"]["looked at nothing"], 1)
+        self.assertEqual(group["breakdown"], {"looked at nothing reviewer-ux/sonnet": 1})
+
+    def test_gate_fails_and_escapes(self):
+        self.spec_writer()
+        self.write_file("feedback-1.md", "Fix it.\n", at=1)
+        self.write_file("round-1/checks.md", "GATE: FAIL\n\nboom\n", at=1)
+        self.write_file("round-2/checks.md", "GATE: PASS\n", at=2)
+        self.write_file("round-2/merge-checks.md", "GATE: FAIL\n", at=3)
+        group = self.factory_group(self.sync())
+        self.assertEqual(group["metrics"]["gate fails"], [1, 2])
+        self.assertEqual(group["metrics"]["escapes"], 1)
+
+    def test_old_rows_without_new_fields(self):
+        old = {"id": "a0", "agent": "builder", "model": "claude-opus-5-5", "round": 1, "started": stamp(0),
+               "ended": stamp(5), "tool_calls": 2, "resumes": 0, "file": "build.md", "file_first_try": True,
+               "recovered": None, "end": "handback", "verdict": None}
+        (self.dir / "agent-runs.json").write_text(json.dumps({"runs": [old]}), encoding="utf-8")
+        job = self.sync()
+        self.assertIsNone(job["metrics_error"])
+        self.assertEqual(self.runs(), [old])
+        metrics = self.factory_group(job)["metrics"]
+        self.assertEqual((metrics["denials"], metrics["tool errors"], metrics["looked at nothing"]), (0, 0, 0))
 
     def test_rows_outlive_their_transcript(self):
         path = self.spec_writer()

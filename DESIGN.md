@@ -165,10 +165,17 @@ break this.
 `factory/bin/job` reads the same subagent transcripts, plus the
 `agent-<id>.meta.json` file next to each, and keeps one row per agent run in
 the job's `agent-runs.json`: its agent type, model, round, tool calls, resumes,
-how it ended and, for a reviewer, the verdict it replied with. From those rows
-and the job's review files it adds a built-in "Factory" metrics group after the
-project's: `no-result`, `recovered`, `abnormal ends`, `changes asked` and
-`verdict mismatch`. The name `Factory` is reserved, so `metrics.sh` can't
+tool errors, denials, how it ended, for a reviewer the verdict it replied with
+and, for the ux and ui reviewers, the `LOOKED AT` value of their review. A
+denial is an errored tool result whose text holds one of the fixed phrases in
+`DENIAL_PHRASES`, such as `denied by the Claude Code auto mode classifier`;
+every denial is a tool error too. From those rows and the job's review, gate
+and feedback files it adds a built-in "Factory" metrics group after the
+project's: `no-result`, `recovered`, `abnormal ends`, `changes asked`,
+`verdict mismatch`, `denials`, `tool errors`, `looked at nothing` (ux/ui
+reviews whose `LOOKED AT` starts with `nothing`), `gate fails` (rounds whose
+`checks.md` says `GATE: FAIL`, of all gated rounds) and `escapes`. An escape is
+a `feedback-*.md` file: the user had to step in after the job escalated. The name `Factory` is reserved, so `metrics.sh` can't
 print it. The required-file rule decides a no-result: a run that handed back
 met it when, before its first hand-back, it made a successful `Write` or
 `Edit` of its required file (a reviewer: a successful `factory/bin/job review`
