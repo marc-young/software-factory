@@ -59,7 +59,11 @@ One Claude Code session orchestrates every job, `concurrency` at a time
 /factory run <n>      one issue now
 /factory <anything>   talk to the factory: ask about jobs, give feedback, file a feature
 /factory eval reviewers [<reviewer>]  run the reviewers on the cases in evals/reviewers/ and grade them
+/factory diagnose     diagnose the agent failures health flags; file each fix as a factory:proposed issue
 ```
+
+A proposal from `/factory diagnose` is labelled `factory:proposed` only: add
+`factory` to it yourself if you want it built.
 
 You approve by merging the PR on GitHub. To change an escalated PR, tell the
 factory what you want with `/factory`. To drop a job that waits on you or on
@@ -97,6 +101,7 @@ you a copy when you [sign up to my newsletter](https://zazencodes.com/newsletter
     reviewer-ux.md            sonnet   only when intake flags `ui`
     reviewer-ui.md            haiku    only when intake flags `ui`
     approver.md               opus     APPROVE or ESCALATE
+    diagnostician.md          opus     one health pattern → diagnosis and proposed issue
 factory/
   config.json                 concurrency, rounds, labels, routing, protected paths, prices
   config.local.json           your changes to config.json (only the keys you change)
@@ -108,7 +113,7 @@ factory/
   bin/statusline              Claude Code status line; saves limit usage → limits.json
   bin/resume-at               limits.json → when to resume after a limit (cron time)
   bin/update                  merges a new software-factory version on a branch; --check files an update issue; --pr opens a PR
-  bin/health                  agent-runs.json across jobs → agent failures that repeat
+  bin/health                  agent-runs.json across jobs → agent failures that repeat; proposals lists, propose files a fix
   bin/factory_config.py       loads config.json merged with config.local.json
   dashboard.html              the board
   manifest.txt                the shipped files
