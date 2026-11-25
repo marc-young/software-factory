@@ -309,36 +309,40 @@ def job_transcripts(job):
             yield path
 
 
-def cost_usd(job):
-    """API-equivalent cost of every subagent whose prompt names this job's folder."""
+def transcript_cost(path):
+    """API-equivalent cost in USD of one subagent transcript."""
     prices = CONFIG["prices_usd_per_mtok"]
     total = 0.0
-    for path in job_transcripts(job):
-        with path.open() as f:
-            f.readline()
-            usage_by_message = {}
-            for line in f:
-                entry = json.loads(line)
-                msg = entry.get("message")
-                if entry.get("type") == "assistant" and isinstance(msg, dict) and msg.get("usage"):
-                    usage_by_message[msg["id"]] = (msg["model"], msg["usage"])
-        for model, u in usage_by_message.values():
-            tokens = (u.get("input_tokens", 0) + u.get("output_tokens", 0)
-                      + u.get("cache_creation_input_tokens", 0) + u.get("cache_read_input_tokens", 0))
-            if tokens == 0:
-                continue
-            if model not in prices:
-                die(f"no price for model {model} in prices_usd_per_mtok in factory/config.json or factory/config.local.json")
-            p = prices[model]
-            split = u.get("cache_creation") or {}
-            write_1h = split.get("ephemeral_1h_input_tokens", 0)
-            write_5m = u.get("cache_creation_input_tokens", 0) - write_1h
-            total += (u.get("input_tokens", 0) * p["input"]
-                      + u.get("output_tokens", 0) * p["output"]
-                      + write_5m * p["cache_write_5m"]
-                      + write_1h * p["cache_write_1h"]
-                      + u.get("cache_read_input_tokens", 0) * p["cache_read"]) / 1e6
-    return round(total, 2)
+    with path.open() as f:
+        f.readline()
+        usage_by_message = {}
+        for line in f:
+            entry = json.loads(line)
+            msg = entry.get("message")
+            if entry.get("type") == "assistant" and isinstance(msg, dict) and msg.get("usage"):
+                usage_by_message[msg["id"]] = (msg["model"], msg["usage"])
+    for model, u in usage_by_message.values():
+        tokens = (u.get("input_tokens", 0) + u.get("output_tokens", 0)
+                  + u.get("cache_creation_input_tokens", 0) + u.get("cache_read_input_tokens", 0))
+        if tokens == 0:
+            continue
+        if model not in prices:
+            die(f"no price for model {model} in prices_usd_per_mtok in factory/config.json or factory/config.local.json")
+        p = prices[model]
+        split = u.get("cache_creation") or {}
+        write_1h = split.get("ephemeral_1h_input_tokens", 0)
+        write_5m = u.get("cache_creation_input_tokens", 0) - write_1h
+        total += (u.get("input_tokens", 0) * p["input"]
+                  + u.get("output_tokens", 0) * p["output"]
+                  + write_5m * p["cache_write_5m"]
+                  + write_1h * p["cache_write_1h"]
+                  + u.get("cache_read_input_tokens", 0) * p["cache_read"]) / 1e6
+    return total
+
+
+def cost_usd(job):
+    """API-equivalent cost of every subagent whose prompt names this job's folder."""
+    return round(sum(transcript_cost(path) for path in job_transcripts(job)), 2)
 
 
 METRICS = FACTORY / "metrics.sh"
