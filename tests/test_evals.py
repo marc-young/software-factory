@@ -292,6 +292,94 @@ class GradeTest(EvalTreeTest):
         self.assertEqual(res.returncode, 1)
         self.assertEqual(res.stderr.strip(), f"grade: no prepared cases in {self.root.as_posix()}")
 
+    def test_bad_argument_exits_1(self):
+        res = self.run_evals("grade", "--bogus")
+        self.assertEqual(res.returncode, 1)
+        self.assertEqual(res.stderr.strip(), "grade: usage: grade [--save]")
+
+
+class BaselineTest(EvalTreeTest):
+    SAME = "  vs baseline: caught 0, missed 0, false alarms 0, definition same, model same, cases same"
+
+    def setUp(self):
+        super().setUp()
+        self.agent = self.tree / ".claude" / "agents" / "reviewer-code.md"
+        self.agent.parent.mkdir(parents=True)
+        self.agent.write_text("---\nname: reviewer-code\n---\nReview the code.\n", encoding="utf-8")
+        self.baseline = self.cases / "baseline.md"
+        self.add_case("alpha")
+        self.prepare("alpha")
+        self.write_review("alpha", "901-alpha", "code", review("CHANGES", "src/a.txt typo"))
+
+    def grade(self, *args):
+        res = self.run_evals("grade", *args)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        return res.stdout
+
+    def summary(self, out):
+        return out.split("\n\n")[1].splitlines()
+
+    def test_save_writes_the_baseline(self):
+        out = self.grade()
+        self.assertNotIn("vs baseline", out)
+        self.assertFalse(self.baseline.exists())
+        self.assertEqual(self.grade("--save"), out)
+        blob = self.git("hash-object", str(self.agent)).stdout.strip()
+        head = self.git("rev-parse", "HEAD").stdout.strip()
+        text = self.baseline.read_bytes().decode("utf-8")
+        self.assertRegex(text, r"\A# Reviewer eval baseline\n\n- Date: \d{4}-\d{2}-\d{2}\n")
+        self.assertEqual(text.split("\n", 3)[3], f"""- Commit: {head}
+- Cases: alpha
+
+## Reviewers
+
+| reviewer | model | definition | cases |
+| --- | --- | --- | --- |
+| code | sonnet | {blob} | 1 |
+
+## Results
+
+| reviewer | model | cases | caught | missed | false alarms | no review | cost |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| code | sonnet | 1 | 1 | 0 | 0 | 0 | n/a* |
+""")
+
+    def test_same_run_shows_no_change(self):
+        self.grade("--save")
+        summary = self.summary(self.grade())
+        self.assertEqual(re.split(r"\s{2,}", summary[1]), ["code", "sonnet", "1", "1", "0", "0", "0", "n/a*"])
+        self.assertEqual(summary[2], self.SAME)
+
+    def test_changed_result(self):
+        self.grade("--save")
+        self.write_review("alpha", "901-alpha", "code", review("PASS"))
+        self.assertEqual(self.summary(self.grade())[2], self.SAME.replace("caught 0, missed 0", "caught -1, missed +1"))
+
+    def test_changed_definition(self):
+        self.grade("--save")
+        self.agent.write_text("---\nname: reviewer-code\n---\nReview the code harder.\n", encoding="utf-8")
+        self.assertEqual(self.summary(self.grade())[2], self.SAME.replace("definition same", "definition changed"))
+
+    def test_changed_model(self):
+        self.grade("--save")
+        text = self.baseline.read_text(encoding="utf-8")
+        self.baseline.write_text(text.replace("| code | sonnet |", "| code | opus |"), encoding="utf-8")
+        self.assertEqual(self.summary(self.grade())[2], self.SAME.replace("model same", "model opus -> sonnet"))
+
+    def test_reviewer_not_in_baseline(self):
+        self.grade("--save")
+        text = self.baseline.read_text(encoding="utf-8")
+        self.baseline.write_text(text.replace("| code |", "| security |"), encoding="utf-8")
+        self.assertEqual(self.summary(self.grade())[2], "  vs baseline: code is not in the baseline")
+
+    def test_garbage_baseline(self):
+        self.baseline.write_text("not a baseline\n", encoding="utf-8")
+        res = self.run_evals("grade")
+        self.assertEqual(res.returncode, 0)
+        self.assertTrue(res.stderr.startswith("grade: can't read evals/reviewers/baseline.md: "), res.stderr)
+        self.assertNotIn("vs baseline", res.stdout)
+        self.assertEqual(re.split(r"\s{2,}", self.summary(res.stdout)[1])[:2], ["code", "sonnet"])
+
 
 class RealCasesTest(unittest.TestCase):
     """The cases in this repo's evals/reviewers/: well-formed, routable, and each patch applies at its base."""

@@ -49,7 +49,9 @@ describe it.
   detached worktree for the case under `<temp>/factory-evals/` and prints the
   `Job:` header to give the reviewer. `evals/bin/prepare --clean` removes them.
 - `evals/bin/grade` reads the saved reviews and prints caught, missed, false
-  alarms and cost per reviewer and model. It calls no model.
+  alarms and cost per reviewer and model. It calls no model. When
+  `evals/reviewers/baseline.md` exists, it compares each summary row with it.
+  `evals/bin/grade --save` also writes that baseline from the run.
 - `FACTORY_EVALS_DIR` replaces `<temp>/factory-evals` (the tests use it).
 
 `/factory eval reviewers [<reviewer>]` runs the whole loop. `evals/` isn't
