@@ -58,6 +58,7 @@ One Claude Code session orchestrates every job, `concurrency` at a time
 /factory run          drain the queue: every open `factory` issue, `concurrency` at a time; also resumes
 /factory run <n>      one issue now
 /factory <anything>   talk to the factory: ask about jobs, give feedback, file a feature
+/factory eval reviewers [<reviewer>]  run the reviewers on the cases in evals/reviewers/ and grade them
 ```
 
 You approve by merging the PR on GitHub. To change an escalated PR, tell the
@@ -110,6 +111,7 @@ factory/
   bin/factory_config.py       loads config.json merged with config.local.json
   dashboard.html              the board
   manifest.txt                the shipped files
+evals/                        reviewer eval cases and their scripts (not shipped)
 examples/jobs/                finished jobs from a real run
 AGENTS.md                     how to work on this repo (dev server, fixtures)
 INSTALL.md                    instructions for the installing agent

@@ -14,6 +14,30 @@ the overview, and [`INSTALL.md`](INSTALL.md) for what the installing agent does.
   and agent frontmatter, and runs the unit tests in `tests/`
   (`python3 -m unittest discover -s tests -t .`).
 
+## Reviewer evals
+
+`evals/reviewers/<case>/` holds one reviewer test case: `case.json`,
+`diff.patch` and `spec.md`. `case.json` has `source` (the job the case comes
+from), `base` (the full sha the patch applies to), `risk` and `surfaces` (for
+routing the model), `reviewers` (the reviewers it is for), `expect` (`PASS` or
+`CHANGES`) and, for `CHANGES`, `findings`: each a `file` and the `keywords` one
+finding must name, at least one of them.
+
+To add a case, make the folder, write `case.json`, run
+`git diff --binary <base> <head> > evals/reviewers/<case>/diff.patch`, and copy
+the job's `spec.md` from `factory/jobs/<job-id>/` in the main checkout.
+
+- `evals/bin/prepare <case> [<reviewer>]` builds a fake main checkout and a
+  detached worktree for the case under `<temp>/factory-evals/` and prints the
+  `Job:` header to give the reviewer. `evals/bin/prepare --clean` removes them.
+- `evals/bin/grade` reads the saved reviews and prints caught, missed, false
+  alarms and cost per reviewer and model. It calls no model.
+- `FACTORY_EVALS_DIR` replaces `<temp>/factory-evals` (the tests use it).
+
+`/factory eval reviewers [<reviewer>]` runs the whole loop. `evals/` isn't
+shipped: never add it to `factory/manifest.txt`, and no reviewer definition in
+`.claude/agents/` may mention it, so reviewers can't tell an eval from a job.
+
 ## Serve the dashboard on a given port
 
 `factory/dashboard.html` reads `jobs/` relative to the page, so serve a copy of
