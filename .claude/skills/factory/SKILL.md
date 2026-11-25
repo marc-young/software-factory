@@ -16,6 +16,7 @@ tell the user; never work around it.
 /factory run          drain the queue: every open `factory` issue, `concurrency` at a time; also resumes
 /factory run <n>      run one issue now
 /factory <anything>   talk to the factory: ask about jobs, give feedback, file a feature
+/factory eval reviewers [<reviewer>]  run the reviewers on the cases in evals/reviewers/ and grade them
 ```
 
 ## The pipeline
@@ -264,6 +265,28 @@ already booked at that cron, leave it. Otherwise `CronDelete` every
 Run one issue with the same steps, without the update check in step 1. If
 `factory/bin/job queue` shows a job for it, resume that job; otherwise
 `factory/bin/job create <n>`. Finish with the summary line for that job.
+
+## /factory eval reviewers
+
+`/factory eval reviewers [<reviewer>]` runs the reviewers on the cases in
+`evals/reviewers/` and grades what they find; `/factory <anything>` doesn't
+handle it. Eval jobs are not factory jobs: never run `factory/bin/job` on them
+from the main checkout, and they hold no concurrency slot.
+
+1. If `evals/bin/prepare` doesn't exist, stop with one line saying so: evals
+   ship only with software-factory itself.
+2. For each folder in `evals/reviewers/`, in sorted order, run
+   `evals/bin/prepare <case> [<reviewer>]`. Skip a case that prints a `skip:`
+   line.
+3. Spawn every reviewer on each prepared case's `reviewers:` line, all in one
+   message and in the background: `subagent_type` `reviewer-<r>`, `model` the
+   printed model, and the prompt `<printed Job: line> Review round 1.`. For
+   `ux` and `ui`, add the port by the rule in **Spawning agents**, with `n` the
+   printed issue number.
+4. Wait for all of them. Don't resume or re-run a reviewer that saved no
+   review: grade reports it as `no review`.
+5. Run `evals/bin/grade` and print its output.
+6. Run `evals/bin/prepare --clean`.
 
 ## /factory <anything>
 
