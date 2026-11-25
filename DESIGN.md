@@ -26,6 +26,7 @@ skim a job on the dashboard and read the detail only where it matters.
 | Status line | `factory/bin/statusline` | Saves the 5-hour and weekly limit usage to `limits.json`, for the dashboard and `resume-at`. |
 | Resume time | `factory/bin/resume-at` | Reads `limits.json` and prints when to resume. The orchestrator books a one-shot `/factory run` in its own session at that time. |
 | Update | `factory/bin/update` | Merges a new software-factory version into the project on a `factory-update/<short-sha>` branch, using the files in `factory/manifest.txt` and the base commit in `factory/UPSTREAM`. Gate-protected files it prints as `manual` and leaves alone. It prints the manual steps of the new entries in upstream's `CHANGELOG.md`, which stays upstream and is read from the fetched commit. `--check` files an update issue when upstream is newer; `--pr` pushes the branch and opens a PR for it. |
+| Health | `factory/bin/health` | Adds up agent failures from each job's `agent-runs.json` and files across the last jobs, and flags the agent/model/failure-kind rows that repeat across jobs. Read-only; the orchestrator prints it at the end of `/factory run`. |
 | Reviewer evals | `evals/` | Test cases from past reviewer misses, plus `prepare` and `grade`, for measuring the reviewers. Run with `/factory eval reviewers`. Only in software-factory; not shipped. |
 | Checks | `factory/checks.sh` | The repo's test, lint, typecheck and build commands. The only repo-specific script. |
 | Exit | the PR | Every job ends as a PR that closes its issue. Merging it is the approval. |
@@ -176,7 +177,11 @@ project's: `no-result`, `recovered`, `abnormal ends`, `changes asked`,
 `verdict mismatch`, `denials`, `tool errors`, `looked at nothing` (ux/ui
 reviews whose `LOOKED AT` starts with `nothing`), `gate fails` (rounds whose
 `checks.md` says `GATE: FAIL`, of all gated rounds) and `escapes`. An escape is
-a `feedback-*.md` file: the user had to step in after the job escalated. The name `Factory` is reserved, so `metrics.sh` can't
+a `feedback-*.md` file: the user had to step in after the job escalated.
+`factory/bin/health` adds these per-job counts up across the last `window`
+jobs, per agent/model and kind, and flags a row with at least `min_count`
+failures in at least `min_jobs` jobs. The thresholds come from the optional
+`health` config block (`window`, `min_count`, `min_jobs`; defaults 30, 3, 2). The name `Factory` is reserved, so `metrics.sh` can't
 print it. The required-file rule decides a no-result: a run that handed back
 met it when, before its first hand-back, it made a successful `Write` or
 `Edit` of its required file (a reviewer: a successful `factory/bin/job review`

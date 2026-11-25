@@ -1,0 +1,189 @@
+#!/usr/bin/env python3
+"""Flag agent failures that repeat across jobs.
+
+Usage: health [--last <n>] [--json]
+
+Adds up the failures in each job's agent-runs.json and files over the last <n>
+jobs (default: `window` in the `health` config block, or 30), per agent/model
+and failure kind. Prints a PATTERN line for each row with at least `min_count`
+failures (default 3) in at least `min_jobs` jobs (default 2), or HEALTH: OK.
+--json prints every row. Reads files only; writes nothing.
+"""
+
+import json
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+# Windows: run in UTF-8 mode, as factory/bin/job does.
+if os.name == "nt" and not sys.flags.utf8_mode:
+    os.environ["PYTHONUTF8"] = "1"
+    sys.exit(subprocess.run([sys.executable, *sys.argv]).returncode)
+
+sys.dont_write_bytecode = True  # no __pycache__ in factory/bin/
+import factory_config  # noqa: E402
+
+FACTORY = Path(__file__).resolve().parents[1]
+DEFAULTS = {"window": 30, "min_count": 3, "min_jobs": 2}
+
+
+def die(msg):
+    print(f"health: {msg}", file=sys.stderr)
+    sys.exit(1)
+
+
+def positive_int(value):
+    return isinstance(value, int) and not isinstance(value, bool) and value > 0
+
+
+def thresholds(config):
+    block = config.get("health", {})
+    if not isinstance(block, dict):
+        die(f"health in factory/config.json or factory/config.local.json must be an object, not {json.dumps(block)}")
+    out = dict(DEFAULTS)
+    for key in DEFAULTS:
+        if key in block:
+            if not positive_int(block[key]):
+                die(f"health.{key} must be a positive integer, not {json.dumps(block[key])}")
+            out[key] = block[key]
+    return out
+
+
+def parse_args(argv, window):
+    last, as_json = window, False
+    i = 0
+    while i < len(argv):
+        arg = argv[i]
+        if arg == "--json":
+            as_json = True
+        elif arg == "--last":
+            if i + 1 >= len(argv):
+                die("--last needs a positive integer")
+            value = argv[i + 1]
+            if not re.fullmatch(r"\d+", value) or int(value) <= 0:
+                die(f"--last must be a positive integer, not {value!r}")
+            last = int(value)
+            i += 1
+        else:
+            die(f"unknown argument {arg!r}; usage: health [--last <n>] [--json]")
+        i += 1
+    return last, as_json
+
+
+def short_model(model):
+    return model.removeprefix("claude-").split("-")[0] if model else "?"
+
+
+def read_text(job_id, path):
+    try:
+        return path.read_text()
+    except (OSError, UnicodeDecodeError) as e:
+        die(f"{job_id}: {path.relative_to(FACTORY / 'jobs' / job_id).as_posix()} can't be read: {e}")
+
+
+def file_verdict(job_id, path):
+    """PASS or CHANGES from a review file's first line, or None."""
+    if not path.is_file():
+        return None
+    line = read_text(job_id, path).split("\n", 1)[0].strip()
+    m = re.fullmatch(r"VERDICT:\s*(PASS|CHANGES)", line)
+    return m.group(1) if m else None
+
+
+def header(job_id, path):
+    """KEY: value lines at the top of an agent's file, up to the first blank line."""
+    fields = {}
+    for line in read_text(job_id, path).splitlines():
+        if not line.strip():
+            break
+        key, _, value = line.partition(":")
+        fields[key.strip().upper()] = value.strip()
+    return fields
+
+
+def read_runs(job_id, path):
+    try:
+        data = json.loads(path.read_text())
+    except (OSError, UnicodeDecodeError, ValueError) as e:
+        die(f"{job_id}: agent-runs.json can't be read: {e}")
+    if not isinstance(data, dict) or not isinstance(data.get("runs"), list) \
+            or not all(isinstance(r, dict) for r in data["runs"]):
+        die(f"{job_id}: agent-runs.json isn't a JSON object with a runs list")
+    return data["runs"]
+
+
+def who(run):
+    return f"{run.get('agent') or '?'}/{short_model(run.get('model'))}"
+
+
+def tally(window):
+    """{(who, kind): [runs, failures, set of short job ids]} over the jobs in the window."""
+    rows = {}
+
+    def count(key, failed, short):
+        row = rows.setdefault(key, [0, 0, set()])
+        row[0] += 1
+        if failed:
+            row[1] += 1
+            row[2].add(short)
+
+    for d in window:
+        job_id = d.name
+        short = job_id.split("-", 1)[0]
+        runs = read_runs(job_id, d / "agent-runs.json")
+        for r in runs:
+            w = who(r)
+            if r.get("file_first_try") is not None:
+                count((w, "no-result"), r["file_first_try"] is False, short)
+            count((w, "abnormal-end"), r.get("end") != "handback", short)
+            if r.get("verdict") and r.get("file"):
+                v = file_verdict(job_id, d / r["file"])
+                if v:
+                    count((w, "verdict-mismatch"), v != r["verdict"], short)
+            count((w, "denials"), (r.get("denials") or 0) > 0, short)
+            count((w, "tool-errors"), (r.get("tool_errors") or 0) > 0, short)
+            if r.get("looked_at") is not None:
+                count((w, "looked-at-nothing"), str(r["looked_at"]).startswith("nothing"), short)
+        for p in sorted(d.glob("round-*/checks.md")):
+            if not re.fullmatch(r"round-\d+", p.parent.name):
+                continue
+            gate = header(job_id, p).get("GATE")
+            if gate is None:
+                continue
+            n = int(p.parent.name.removeprefix("round-"))
+            builders = sorted((r for r in runs if r.get("agent") == "builder" and r.get("round") == n),
+                              key=lambda r: (r.get("started") or "", r.get("id") or ""))
+            count((who(builders[-1]) if builders else "builder/?", "gate-fail"), gate == "FAIL", short)
+        count(("job/-", "escapes"), any(d.glob("feedback-*.md")), short)
+    return rows
+
+
+def main(argv):
+    limits = thresholds(factory_config.load(FACTORY))
+    last, as_json = parse_args(argv, limits["window"])
+    jobs_dir = FACTORY / "jobs"
+    found = sorted((d for d in jobs_dir.iterdir() if d.is_dir() and (d / "agent-runs.json").is_file()),
+                   key=lambda d: d.name) if jobs_dir.is_dir() else []
+    window = found[-last:]
+    rows = []
+    for (w, kind), (runs, failures, jobs) in tally(window).items():
+        rows.append({"who": w, "kind": kind, "runs": runs, "failures": failures,
+                     "rate": round(failures / runs, 3), "jobs": sorted(jobs),
+                     "flagged": failures >= limits["min_count"] and len(jobs) >= limits["min_jobs"]})
+    if as_json:
+        rows.sort(key=lambda r: (r["who"], r["kind"]))
+        print(json.dumps({"window": last, "min_count": limits["min_count"], "min_jobs": limits["min_jobs"],
+                          "jobs": [d.name for d in window], "rows": rows}, indent=2))
+        return
+    flagged = sorted((r for r in rows if r["flagged"]), key=lambda r: (-r["failures"], r["who"], r["kind"]))
+    if not flagged:
+        print("HEALTH: OK")
+    for r in flagged:
+        print(f"PATTERN  {r['who']}  {r['kind']}  {r['failures']}/{r['runs']} runs  "
+              f"{len(r['jobs'])} jobs  {','.join(r['jobs'])}")
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])
