@@ -16,6 +16,7 @@ factory/bin/route
 factory/bin/statusline
 factory/bin/resume-at
 factory/bin/update
+factory/bin/health
 factory/bin/factory_config.py
 factory/dashboard.html
 factory/manifest.txt
