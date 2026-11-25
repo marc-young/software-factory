@@ -378,9 +378,10 @@ limit resets, in the same Claude Code session.
 - **Permissions.** A resumed run happens while nobody is watching, so a
   permission prompt would stall it. `.claude/settings.json` allows the commands
   the factory needs without asking: `git`, `gh issue`, `gh pr` and
-  `gh label`, `factory/bin/job`, `gate`, `route`, `resume-at` and `update`, `factory/checks.sh`,
-  `cat`, `head` and `ls`, and the file and agent tools. Other `gh` commands,
-  such as `gh api`, `gh secret` and `gh repo delete`, are not on it. It never
+  `gh label`, `factory/bin/job`, `gate`, `route`, `resume-at`, `update` and `health`,
+  `factory/checks.sh`, `cat`, `head` and `ls`, and the file and agent tools.
+  Other `gh` commands, such as `gh api`, `gh secret` and `gh repo delete`, are
+  not on it. It never
   skips permissions. A command outside the list still prompts and waits for
   you. If the project's jobs need a dev server or `agent-browser`, add those
   commands to the allowlist yourself.

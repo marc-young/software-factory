@@ -7,6 +7,17 @@ This file is not shipped: `factory/bin/update` reads it from the upstream
 commits it fetches and prints the manual steps of every entry that is new since
 the project's `factory/UPSTREAM`. See "Writing a changelog entry" in INSTALL.md.
 
+## #PRNUM: Allow factory/bin/health in the unattended-run allowlist
+
+`/factory run` now runs `factory/bin/health` at the end of every run (#61), so
+the script must run without a permission prompt.
+
+### Manual steps
+
+- Add `Bash(factory/bin/health:*)` to `permissions.allow` in
+  `.claude/settings.json`, in a direct PR to the base branch (the gate protects
+  that file).
+
 ## #34: Allow factory/bin/update in the unattended-run allowlist
 
 `/factory run` calls `factory/bin/update --check` at the start, so the script
