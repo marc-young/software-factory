@@ -235,6 +235,13 @@ that have something to say:
 - `spec-writer.md`, `builder.md`, `reviewer-code.md`: project conventions for
   that agent's work that `AGENTS.md` doesn't already cover.
 
+Later, `/factory diagnose` may find a failure whose cause is in the project
+and write a `SCOPE: project` diagnosis. `factory/bin/health apply <diagnosis>`
+appends its diagnosed rule to `factory/local/<agent>.md` or merges its keys
+into `factory/config.local.json`, after showing the diff and asking, and
+commits on the current branch. Run it on the base branch, or open a direct PR
+from the branch you run it on.
+
 **`AGENTS.md`** (or `CLAUDE.md`, whichever the project uses; create `AGENTS.md`
 if neither exists). Every agent reads it. Make sure it says:
 
