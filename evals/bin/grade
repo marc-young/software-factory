@@ -1,0 +1,151 @@
+#!/usr/bin/env python3
+"""Grade the reviews saved for every prepared reviewer eval case. No model is called.
+
+Usage: grade
+
+For each case evals/bin/prepare set up, and each reviewer of its eval job,
+reads round-1/review-<reviewer>.md and compares its verdict and findings with
+the case's case.json. Cost comes from the reviewer's Claude Code transcript,
+priced as factory/bin/job prices it. Prints one row per case and reviewer,
+then one summary row per reviewer and model.
+
+The root is <system temp folder>/factory-evals.
+FACTORY_EVALS_DIR, a path, replaces the root (for tests).
+"""
+
+import importlib.machinery
+import importlib.util
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+# Windows: run in UTF-8 mode, as factory/bin/job does.
+if os.name == "nt" and not sys.flags.utf8_mode:
+    os.environ["PYTHONUTF8"] = "1"
+    sys.exit(subprocess.run([sys.executable, *sys.argv]).returncode)
+
+sys.dont_write_bytecode = True  # no __pycache__ in factory/bin/ or evals/bin/
+REPO = Path(__file__).resolve().parents[2]
+CASES = REPO / "evals" / "reviewers"
+ROOT = Path(os.environ.get("FACTORY_EVALS_DIR") or Path(tempfile.gettempdir()) / "factory-evals").resolve()
+VERDICTS = {"VERDICT: PASS": "PASS", "VERDICT: CHANGES": "CHANGES"}
+MARK = "*"
+
+
+def die(msg):
+    print(f"grade: {msg}", file=sys.stderr)
+    sys.exit(1)
+
+
+def load_job_module():
+    """factory/bin/job as a module, for its transcript lookup and pricing."""
+    sys.path.insert(0, str(REPO / "factory" / "bin"))
+    path = str(REPO / "factory" / "bin" / "job")
+    loader = importlib.machinery.SourceFileLoader("factory_job", path)
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader("factory_job", loader))
+    loader.exec_module(module)
+    return module
+
+
+def findings(text):
+    """The numbered items of the `## Findings` section, each with its continuation lines."""
+    m = re.search(r"^## Findings[ \t]*\n(.*?)(?=^## |\Z)", text, re.M | re.S)
+    items = []
+    for line in (m.group(1) if m else "").splitlines():
+        if re.match(r"\d+\.", line):
+            items.append(line)
+        elif items:
+            items[-1] += "\n" + line
+    return items
+
+
+def matched(expected, items):
+    file = expected["file"].lower()
+    names = {file, file.rstrip("/").rsplit("/", 1)[-1]}
+    keywords = [k.lower() for k in expected["keywords"]]
+    for item in items:
+        item = item.lower()
+        if any(n in item for n in names) and any(k in item for k in keywords):
+            return True
+    return False
+
+
+def grade(case, review):
+    """(verdict, result) for one reviewer's review file of a case."""
+    lines = review.read_text().splitlines() if review.exists() else []
+    verdict = VERDICTS.get(lines[0].strip()) if lines else None
+    if verdict is None:
+        return "-", "no review"
+    if case["expect"] == "PASS":
+        return verdict, "pass" if verdict == "PASS" else "false alarm"
+    items = findings(review.read_text())
+    caught = verdict == "CHANGES" and all(matched(f, items) for f in case["findings"])
+    return verdict, "caught" if caught else "missed"
+
+
+def cost(job_module, job_dir, reviewer):
+    """USD of the reviewer's transcripts for this eval job, or None when there are none."""
+    needle = f"Job folder: {job_dir.as_posix()}/"
+    paths = []
+    for path in job_module.transcripts_dir().glob("*/subagents/agent-*.jsonl"):
+        with path.open() as f:
+            first = f.readline()
+        if not first or needle not in job_module.prompt_text(first):
+            continue
+        try:
+            meta = json.loads(path.with_name(path.stem + ".meta.json").read_text())
+        except (OSError, ValueError):
+            continue
+        if isinstance(meta, dict) and meta.get("agentType") == f"reviewer-{reviewer}":
+            paths.append(path)
+    return sum(job_module.transcript_cost(p) for p in paths) if paths else None
+
+
+def table(header, rows):
+    widths = [max(len(str(r[i])) for r in [header, *rows]) for i in range(len(header))]
+    for r in [header, *rows]:
+        print("  ".join(str(c).ljust(w) for c, w in zip(r, widths)).rstrip())
+
+
+def main(argv):
+    if argv:
+        die("usage: grade")
+    jobs = sorted(ROOT.glob("*/checkout/factory/jobs/*/job.json")) if ROOT.is_dir() else []
+    if not jobs:
+        die(f"no prepared cases in {ROOT.as_posix()}")
+    job_module = load_job_module()
+    runs = []
+    for job_json in jobs:
+        name = job_json.parents[4].name
+        case_json = CASES / name / "case.json"
+        if not case_json.exists():
+            die(f"{name} is prepared but has no {case_json.as_posix()}")
+        case = json.loads(case_json.read_text())
+        job = json.loads(job_json.read_text())
+        for reviewer, model in job["agents"]["reviewers"].items():
+            verdict, result = grade(case, job_json.parent / "round-1" / f"review-{reviewer}.md")
+            runs.append((name, reviewer, model, case["expect"], verdict, result,
+                         cost(job_module, job_json.parent, reviewer)))
+
+    table(("case", "reviewer", "model", "expect", "verdict", "result", "cost"),
+          [(*r[:6], "n/a" if r[6] is None else f"${r[6]:.2f}") for r in runs])
+    print()
+    summary = []
+    for key in sorted({(r[1], r[2]) for r in runs}):
+        group = [r for r in runs if (r[1], r[2]) == key]
+        known = [r[6] for r in group if r[6] is not None]
+        cell = (f"${sum(known):.2f}" if known else "n/a") + (MARK if len(known) < len(group) else "")
+        summary.append((*key, len(group), *(sum(r[5] == res for r in group)
+                                            for res in ("caught", "missed", "false alarm", "no review")), cell))
+    table(("reviewer", "model", "cases", "caught", "missed", "false alarms", "no review", "cost"), summary)
+    unknown = sum(r[6] is None for r in runs)
+    if unknown:
+        print(f"\n{MARK} cost unknown for {unknown} run{'s' if unknown != 1 else ''} (no transcript found)")
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

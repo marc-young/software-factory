@@ -1,0 +1,163 @@
+#!/usr/bin/env python3
+"""Set up one reviewer eval case as a job a real reviewer can review.
+
+Usage:
+  prepare <case> [<reviewer>]   build the case's fake main checkout and worktree; print its header
+  prepare --clean               remove every prepared case, its worktree included
+
+<case> is a folder in evals/reviewers/. With <reviewer>, the job gets only that
+reviewer, and a case that isn't for it prints `skip:` and creates nothing.
+
+Each case gets <root>/<case>/checkout/, a copy of factory/bin/ and the config
+holding the eval job, and <root>/<case>/worktree/, a detached git worktree at
+the case's base commit with diff.patch committed on top. Reviewers save their
+reviews through the copy's factory/bin/job, so nothing lands in factory/jobs/.
+
+The root is <system temp folder>/factory-evals.
+FACTORY_EVALS_DIR, a path, replaces the root (for tests).
+"""
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+from datetime import datetime, timezone
+from pathlib import Path
+
+# Windows: run in UTF-8 mode, as factory/bin/job does.
+if os.name == "nt" and not sys.flags.utf8_mode:
+    os.environ["PYTHONUTF8"] = "1"
+    sys.exit(subprocess.run([sys.executable, *sys.argv]).returncode)
+
+sys.dont_write_bytecode = True  # no __pycache__ in factory/bin/ or evals/bin/
+REPO = Path(__file__).resolve().parents[2]
+CASES = REPO / "evals" / "reviewers"
+ROOT = Path(os.environ.get("FACTORY_EVALS_DIR") or Path(tempfile.gettempdir()) / "factory-evals").resolve()
+sys.path.insert(0, str(REPO / "factory" / "bin"))
+import factory_config  # noqa: E402
+
+USAGE = "usage: prepare <case> [<reviewer>] | prepare --clean"
+
+
+def die(msg):
+    print(f"prepare: {msg}", file=sys.stderr)
+    sys.exit(1)
+
+
+def git(*args, check=True):
+    res = subprocess.run(["git", *args], capture_output=True, text=True)
+    if check and res.returncode != 0:
+        raise RuntimeError(res.stderr.strip() or res.stdout.strip())
+    return res
+
+
+def remove_case(case_dir):
+    """Remove one prepared case: unregister its worktree, then delete the folder."""
+    if (case_dir / "worktree").exists():
+        git("-C", str(REPO), "worktree", "remove", "--force", str(case_dir / "worktree"), check=False)
+    git("-C", str(REPO), "worktree", "prune", check=False)
+    shutil.rmtree(case_dir, ignore_errors=True)
+
+
+def clean():
+    for worktree in sorted(ROOT.glob("*/worktree")):
+        git("-C", str(REPO), "worktree", "remove", "--force", str(worktree), check=False)
+    git("-C", str(REPO), "worktree", "prune", check=False)
+    shutil.rmtree(ROOT, ignore_errors=True)
+
+
+def route(config, case):
+    """The case's reviewers and their models, routed as factory/bin/route does today."""
+    reviewers = dict(config["routing"].get(case["risk"]) or die(f"risk {case['risk']!r} isn't in routing"))
+    for surface in case["surfaces"]:
+        extra = config["surface_reviewers"].get(surface)
+        if extra is None:
+            die(f"surface {surface!r} isn't in surface_reviewers")
+        reviewers.update(extra)
+    missing = [r for r in case["reviewers"] if r not in reviewers]
+    if missing:
+        die(f"routing gives no {', '.join(missing)} reviewer for risk {case['risk']} and surfaces "
+            f"{', '.join(case['surfaces']) or 'none'}; it gives {', '.join(reviewers)}")
+    return {r: reviewers[r] for r in case["reviewers"]}
+
+
+def write_job(checkout, job_id, n, name, worktree, agents):
+    shutil.copytree(REPO / "factory" / "bin", checkout / "factory" / "bin")
+    for config in ("config.json", "config.local.json"):
+        if (REPO / "factory" / config).exists():
+            shutil.copy(REPO / "factory" / config, checkout / "factory" / config)
+    d = checkout / "factory" / "jobs" / job_id
+    d.mkdir(parents=True)
+    job = {
+        "id": job_id, "issue": n, "title": f"eval: {name}",
+        "issue_url": None, "pr": None, "pr_url": None, "branch": None,
+        "worktree": str(worktree),
+        "stage": "review", "round": 1, "round_limit": 3, "intake": None, "agents": {"reviewers": agents},
+        "gate": None, "reviews": {}, "cost_usd": 0.0, "metrics": None, "metrics_error": None,
+        "started": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "ended": None,
+    }
+    (d / "job.json").write_text(json.dumps(job, indent=2) + "\n")
+    shutil.copy(CASES / name / "spec.md", d / "spec.md")
+    (d / "build.md").write_text("STATUS: READY (round 1)\n\n## Summary\n"
+                                "- The build notes aren't part of this eval case: review the diff against the spec.\n")
+    return d
+
+
+def prepare(name, only=None):
+    names = sorted(p.name for p in CASES.iterdir() if (p / "case.json").exists()) if CASES.is_dir() else []
+    if name not in names:
+        die(f"no case {name} in evals/reviewers/")
+    config = factory_config.load(REPO / "factory")
+    known = {r for table in ("routing", "surface_reviewers") for v in config[table].values() for r in v}
+    if only is not None and only not in known:
+        die(f"unknown reviewer {only}; reviewers: {', '.join(sorted(known))}")
+    case = json.loads((CASES / name / "case.json").read_text())
+    if only is not None and only not in case["reviewers"]:
+        print(f"skip: {name} is not for reviewer-{only}")
+        return
+    agents = route(config, case)
+    if only is not None:
+        agents = {only: agents[only]}
+    base = case["base"]
+    if git("-C", str(REPO), "cat-file", "-e", f"{base}^{{commit}}", check=False).returncode != 0:
+        die(f"base commit {base} isn't in the repo")
+    if ROOT == REPO or REPO in ROOT.parents:
+        die(f"the eval root {ROOT.as_posix()} is inside the repo")
+
+    n = 900 + names.index(name) + 1
+    job_id = f"{n}-{name}"
+    case_dir = ROOT / name
+    checkout, worktree = case_dir / "checkout", case_dir / "worktree"
+    if case_dir.exists():
+        remove_case(case_dir)
+    try:
+        case_dir.mkdir(parents=True)
+        git("-C", str(REPO), "worktree", "add", "--detach", str(worktree), base)
+        try:
+            git("-C", str(worktree), "apply", "--index", str(CASES / name / "diff.patch"))
+        except RuntimeError as e:
+            raise RuntimeError(f"diff.patch doesn't apply to {base}: {e}")
+        git("-C", str(worktree), "-c", "user.name=factory-eval", "-c", "user.email=factory-eval@localhost",
+            "commit", "--no-verify", "-m", f"eval: {name}")
+        d = write_job(checkout, job_id, n, name, worktree, agents)
+    except (RuntimeError, OSError) as e:
+        remove_case(case_dir)
+        die(str(e).replace("\n", " "))
+    print(f"Job: {job_id}. Job folder: {d.as_posix()}/. Main checkout: {checkout.as_posix()}. "
+          f"Worktree: {worktree.as_posix()}. Branch: none (detached HEAD). Base: {base}. Issue: #{n}.")
+    print("reviewers: " + ", ".join(f"{r} {m}" for r, m in agents.items()))
+
+
+def main(argv):
+    if argv == ["--clean"]:
+        clean()
+    elif len(argv) in (1, 2) and not argv[0].startswith("-"):
+        prepare(*argv)
+    else:
+        die(USAGE)
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])
