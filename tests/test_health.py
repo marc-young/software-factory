@@ -319,6 +319,193 @@ class ProposeTest(FactoryTreeTest):
                     "health: health.max_open_proposals must be a positive integer"), res.stderr)
                 self.assertEqual(calls, [])
 
+    def test_scope(self):
+        for scope in (None, "factory"):
+            with self.subTest(scope=scope):
+                res, calls = self.health("propose", self.write_diagnosis(diagnosis(header={"SCOPE": scope})))
+                self.assertEqual(res.returncode, 0, res.stderr)
+                self.assertEqual(len(self.creates(calls)), 1)
+        path = self.write_diagnosis(diagnosis(header={"SCOPE": "banana"}))
+        for command in ("propose", "apply"):
+            with self.subTest(command=command):
+                res, calls = self.health(command, path)
+                self.assertEqual(res.returncode, 1)
+                self.assertTrue(res.stderr.startswith("health:"), res.stderr)
+                self.assertIn("project or factory", res.stderr)
+                self.assertEqual(calls, [])
+
+    def test_propose_refuses_project_scope(self):
+        path = self.write_diagnosis(project_diagnosis(rule_block()))
+        res, calls = self.health("propose", path)
+        self.assertEqual(res.returncode, 1)
+        self.assertTrue(res.stderr.startswith("health:"), res.stderr)
+        self.assertIn(f"health apply {path}", res.stderr)
+        self.assertEqual(calls, [])
+
+
+RULE = "<!-- factory-rule: 2026-11-24-reviewer-code-no-result -->\nWrite the review file first.\n"
+
+
+def rule_block(target="factory/local/reviewer-code.md", text=RULE):
+    return f"```` {target}\n{text}````\n"
+
+
+def project_diagnosis(local):
+    return diagnosis(header={"SCOPE": "project"},
+                     sections={"Issue": None, "Local change": f"Append one rule.\n\n{local}"})
+
+
+class ApplyTest(FactoryTreeTest):
+    def setUp(self):
+        super().setUp()
+        self.init_repo()
+        self.git("config", "user.name", "t")
+        self.git("config", "user.email", "t@t")
+        self.git("config", "commit.gpgsign", "false")
+        self.rule = self.factory / "local" / "reviewer-code.md"
+        self.local_config = self.factory / "config.local.json"
+
+    def write_diagnosis(self, text):
+        path = self.factory / "health" / "diagnoses" / "2026-11-24-reviewer-code-no-result.md"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+        return str(path)
+
+    def commit(self, *paths):
+        self.git("add", "--", *paths)
+        self.git("commit", "-q", "-m", "fixture")
+
+    def commits(self):
+        return int(self.git("rev-list", "--count", "HEAD").stdout)
+
+    def refused(self, text, yes=True, input=None):
+        """apply refuses the diagnosis with a health: message, writes no target and makes no commit."""
+        before = self.commits()
+        files = {p: p.read_bytes() for p in (self.rule, self.local_config) if p.exists()}
+        args = ("--yes",) if yes else ()
+        res = self.run_bin("health", "apply", self.write_diagnosis(text), *args, input=input)
+        self.assertEqual(res.returncode, 1, res.stdout)
+        self.assertTrue(res.stderr.startswith("health:"), res.stderr)
+        self.assertEqual(self.commits(), before)
+        self.assertEqual({p: p.read_bytes() for p in (self.rule, self.local_config) if p.exists()}, files)
+        return res
+
+    def test_appends_rule_and_commits(self):
+        path = self.write_diagnosis(project_diagnosis(rule_block()))
+        res = self.run_bin("health", "apply", path, "--yes")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        sha = self.git("rev-parse", "--short", "HEAD").stdout.strip()
+        self.assertTrue(res.stdout.endswith(f"applied {path}: {sha}\n"), res.stdout)
+        self.assertIn("+++ b/factory/local/reviewer-code.md", res.stdout)
+        self.assertEqual(self.rule.read_text(encoding="utf-8"), RULE)
+        self.assertEqual(self.git("log", "-1", "--format=%s").stdout.strip(),
+                         "Local rule: reviewer-code/sonnet no-result")
+        self.assertIn("factory/health/diagnoses/2026-11-24-reviewer-code-no-result.md",
+                      self.git("log", "-1", "--format=%b").stdout)
+        self.assertEqual(self.git("status", "--porcelain", "--untracked-files=no").stdout, "")
+        res = self.refused(project_diagnosis(rule_block()))
+        self.assertIn("already applied", res.stderr)
+
+    def test_appends_to_existing_file(self):
+        self.rule.parent.mkdir()
+        self.rule.write_bytes(b"# Code review\n\n- An old rule.")
+        self.commit("factory/local/reviewer-code.md")
+        res = self.run_bin("health", "apply", "--yes", self.write_diagnosis(project_diagnosis(rule_block())))
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual(self.rule.read_bytes().decode("utf-8"), "# Code review\n\n- An old rule.\n" + RULE)
+        self.assertEqual(self.commits(), 3)
+
+    def test_merges_config(self):
+        self.write_local_config({"ports": {"base": 6100}, "protected_paths": ["a"]})
+        self.commit("factory/config.local.json")
+        block = rule_block("factory/config.local.json", '{"ports": {"step": 20}, "protected_paths": ["b"]}\n')
+        res = self.run_bin("health", "apply", self.write_diagnosis(project_diagnosis(block)), "--yes")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual(json.loads(self.local_config.read_text(encoding="utf-8")),
+                         {"ports": {"base": 6100, "step": 20}, "protected_paths": ["b"]})
+        self.assertEqual(self.git("status", "--porcelain", "--untracked-files=no").stdout, "")
+        self.assertEqual(self.git("log", "-1", "--format=%s").stdout.strip(),
+                         "Local rule: reviewer-code/sonnet no-result")
+        res = self.refused(project_diagnosis(block))
+        self.assertIn("changes nothing", res.stderr)
+
+    def test_creates_config(self):
+        block = rule_block("factory/config.local.json", '{"merge_gate": "always"}\n')
+        res = self.run_bin("health", "apply", self.write_diagnosis(project_diagnosis(block)), "--yes")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual(self.local_config.read_bytes().decode("utf-8"), '{\n  "merge_gate": "always"\n}\n')
+
+    def test_refuses_targets(self):
+        targets = ["factory/checks.sh", "factory/metrics.sh", "factory/config.json", ".claude/settings.json",
+                   "factory/local/../checks.sh", "factory/local/a/b.md", str(self.factory / "local" / "x.md"),
+                   "factory\\local\\x.md", "Factory/local/x.md", "factory/LOCAL/x.md", "factory/local/x.txt"]
+        for target in targets:
+            with self.subTest(target=target):
+                res = self.refused(project_diagnosis(rule_block(target)))
+                self.assertIn("can't be applied", res.stderr)
+        self.refused(project_diagnosis(rule_block() + "\n" + rule_block("factory/checks.sh", "exit 0\n")))
+        self.assertFalse((self.factory / "local").exists())
+        self.assertFalse((self.factory / "checks.sh").exists())
+
+    def test_refuses_bad_diagnoses(self):
+        cases = {
+            "factory scope": diagnosis(),
+            "fix none": diagnosis(header={"FIX": "none", "SCOPE": "project"},
+                                  sections={"Issue": None, "Local change": "None."}),
+            "no local change": diagnosis(header={"SCOPE": "project"}),
+            "no block": project_diagnosis("Change factory/checks.sh by hand, as ## Fix says."),
+            "unterminated": project_diagnosis(rule_block()[:-5]),
+            "same target twice": project_diagnosis(rule_block() + rule_block()),
+            "no marker": project_diagnosis(rule_block(text="Write the review file first.\n")),
+            "wrong marker": project_diagnosis(rule_block(text=RULE.replace("no-result", "denials"))),
+            "json list": project_diagnosis(rule_block("factory/config.local.json", "[1]\n")),
+            "not json": project_diagnosis(rule_block("factory/config.local.json", "{ports\n")),
+        }
+        for name, text in cases.items():
+            with self.subTest(name):
+                res = self.refused(text)
+                if name == "factory scope":
+                    self.assertIn("health propose", res.stderr)
+                if name == "no block":
+                    self.assertIn("nothing to apply", res.stderr)
+
+    def test_refuses_dirty_tree(self):
+        self.rule.parent.mkdir()
+        self.rule.write_text("- An old rule.\n", encoding="utf-8")
+        (self.factory.parent / "notes.txt").write_text("a\n", encoding="utf-8")
+        self.commit("factory/local/reviewer-code.md", "notes.txt")
+        (self.factory.parent / "notes.txt").write_text("b\n", encoding="utf-8")
+        res = self.refused(project_diagnosis(rule_block()))
+        self.assertIn("uncommitted", res.stderr)
+        self.assertEqual(self.rule.read_text(encoding="utf-8"), "- An old rule.\n")
+
+    def test_refuses_untracked_target(self):
+        self.write_local_config({"ports": {"base": 6100}})
+        res = self.refused(project_diagnosis(rule_block("factory/config.local.json", '{"ports": {"step": 20}}\n')))
+        self.assertIn("isn't tracked", res.stderr)
+
+    def test_asks_before_applying(self):
+        for answer in ("n\n", "", "yess\n"):
+            with self.subTest(answer=answer):
+                res = self.refused(project_diagnosis(rule_block()), yes=False, input=answer)
+                self.assertIn("+++ b/factory/local/reviewer-code.md", res.stdout)
+                self.assertIn("Apply and commit? [y/N] ", res.stdout)
+                self.assertIn("nothing applied", res.stderr)
+                self.assertFalse(self.rule.exists())
+        res = self.run_bin("health", "apply", self.write_diagnosis(project_diagnosis(rule_block())), input="Y\n")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual(self.rule.read_text(encoding="utf-8"), RULE)
+
+    def test_bad_arguments(self):
+        path = self.write_diagnosis(project_diagnosis(rule_block()))
+        for args in ((), ("--yes",), (path, "--force"), (path, path), (path, "--yes", "--yes")):
+            with self.subTest(args=args):
+                res = self.run_bin("health", "apply", *args)
+                self.assertEqual(res.returncode, 1)
+                self.assertIn("usage: health", res.stderr)
+                self.assertIn("health apply <diagnosis> [--yes]", res.stderr)
+        self.assertFalse(self.rule.exists())
+
 
 if __name__ == "__main__":
     unittest.main()
