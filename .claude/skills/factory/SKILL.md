@@ -231,7 +231,9 @@ stage, and later `queue` runs retry the cleanup.
 4. Each time a job finishes, run `factory/bin/job queue` again and start its
    `resume` lines you aren't already running and its `new` lines.
 5. When nothing is queued or running, print `factory/bin/job summary <ids>`
-   for the jobs this run touched, then list what waits on a human: PRs to
+   for the jobs this run touched, then run `factory/bin/health` and print its
+   output (`HEALTH: OK`, or one `PATTERN` line per agent failure that repeats
+   across jobs), then list what waits on a human: PRs to
    review (merge one to approve it, or give feedback with `/factory`) and
    questions waiting on authors.
 
