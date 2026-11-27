@@ -178,7 +178,7 @@ def diagnosis(header=None, sections=None):
 
 
 class ProposeTest(FactoryTreeTest):
-    def health(self, *args, open_issues=(), labels=("factory:proposed",)):
+    def health(self, *args, open_issues=(), labels=("factory:proposed",), input=None):
         """Run health with a recording FACTORY_GH stub. Returns (result, [{args, stdin}] for each gh call)."""
         calls = self.factory.parent / "gh-calls.jsonl"
         calls.unlink(missing_ok=True)
@@ -200,7 +200,7 @@ class ProposeTest(FactoryTreeTest):
             "else:\n"
             "    sys.exit(f'fake gh: unexpected {args}')\n", encoding="utf-8")
         self.env["FACTORY_GH"] = str(script)
-        res = self.run_bin("health", *args)
+        res = self.run_bin("health", *args, input=input)
         lines = calls.read_text(encoding="utf-8").splitlines() if calls.exists() else []
         return res, [json.loads(line) for line in lines]
 
@@ -341,6 +341,153 @@ class ProposeTest(FactoryTreeTest):
         self.assertTrue(res.stderr.startswith("health:"), res.stderr)
         self.assertIn(f"health apply {path}", res.stderr)
         self.assertEqual(calls, [])
+
+    def test_propose_refuses_extra_arguments(self):
+        path = self.write_diagnosis(diagnosis())
+        for args in (("propose", "--yes", path), ("propose", path, "--yes"), ("propose", "--yes"),
+                     ("propose", "--upstream"), ("propose", "--upstream", path, "--yes"),
+                     ("propose", "--upstream", path, path), ("propose", path, "--upstream")):
+            with self.subTest(args=args):
+                res, calls = self.health(*args, input="y\n")
+                self.assertEqual(res.returncode, 1)
+                self.assertTrue(res.stderr.startswith("health: propose needs one diagnosis file; usage:"),
+                                res.stderr)
+                self.assertEqual(calls, [])
+
+
+NOTE = "This fix changes files shipped from software-factory"
+
+
+class UpstreamTest(FactoryTreeTest):
+    """propose in an install (factory/UPSTREAM exists) and propose --upstream."""
+    health, write_diagnosis, creates = ProposeTest.health, ProposeTest.write_diagnosis, ProposeTest.creates
+
+    def setUp(self):
+        super().setUp()
+        (self.factory / "UPSTREAM").write_text("abc1234\n", encoding="utf-8")
+
+    def upstream(self, text=None, input="y\n"):
+        return self.health("propose", "--upstream", self.write_diagnosis(text or diagnosis()), input=input)
+
+    def test_propose_in_install_adds_note(self):
+        path = self.write_diagnosis(diagnosis())
+        res, calls = self.health("propose", path)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertTrue(res.stdout.startswith("filed https://github.com/o/r/issues/99 "), res.stdout)
+        self.assertIn(f"factory/bin/health propose --upstream {path}", res.stdout)
+        self.assertEqual(res.stdout.count("\n"), 1)
+        [create] = self.creates(calls)
+        stdin = create["stdin"]
+        self.assertTrue(stdin.startswith(NOTE), stdin)
+        self.assertIn("health propose --upstream", stdin.split("\n\n", 1)[0])
+        self.assertIn(f"\n\n{ISSUE_BODY}\n\n", stdin)
+        self.assertTrue(stdin.endswith("\n\n<!-- factory-pattern: reviewer-code/sonnet no-result -->"), stdin)
+        args = create["args"]
+        self.assertEqual([args[i + 1] for i, a in enumerate(args) if a == "--label"], ["factory:proposed"])
+        self.assertNotIn("--repo", args)
+
+    def test_no_note_without_upstream_file(self):
+        (self.factory / "UPSTREAM").unlink()
+        res, calls = self.health("propose", self.write_diagnosis(diagnosis()))
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual(res.stdout, "filed https://github.com/o/r/issues/99\n")
+        self.assertEqual(self.creates(calls)[0]["stdin"],
+                         f"{ISSUE_BODY}\n\n<!-- factory-pattern: reviewer-code/sonnet no-result -->")
+
+    def test_upstream_refused_outside_install(self):
+        (self.factory / "UPSTREAM").unlink()
+        res, calls = self.upstream()
+        self.assertEqual(res.returncode, 1)
+        self.assertTrue(res.stderr.startswith("health:"), res.stderr)
+        self.assertIn("factory/UPSTREAM", res.stderr)
+        self.assertEqual(calls, [])
+
+    def test_upstream_refuses_project_scope_and_fix_none(self):
+        cases = {"project": project_diagnosis(rule_block()), "fix none": diagnosis(header={"FIX": "none"}),
+                 "incomplete": diagnosis(sections={"Fix": None})}
+        for name, text in cases.items():
+            with self.subTest(name):
+                res, calls = self.upstream(text)
+                self.assertEqual(res.returncode, 1)
+                self.assertTrue(res.stderr.startswith("health:"), res.stderr)
+                self.assertEqual(calls, [])
+                if name == "project":
+                    self.assertIn("is SCOPE: project", res.stderr)
+                    self.assertIn("health apply", res.stderr)
+                if name == "fix none":
+                    self.assertIn("proposes no fix", res.stderr)
+
+    def test_upstream_sends_only_three_sections(self):
+        res, calls = self.upstream()
+        self.assertEqual(res.returncode, 0, res.stderr)
+        [create] = self.creates(calls)
+        args, stdin = create["args"], create["stdin"]
+        self.assertEqual(args[args.index("--title") + 1], "Retry reviewers that miss their file")
+        self.assertEqual(stdin, f"## Root cause\n{SECTIONS['Root cause']}\n\n## Fix\n{SECTIONS['Fix']}\n\n"
+                                f"## Prediction\n{SECTIONS['Prediction']}")
+        for leaked in (SECTIONS["Evidence"], SECTIONS["Summary"], SECTIONS["Category"], ISSUE_BODY,
+                       "## Problem", "007, 013", "factory-pattern", NOTE, "## Evidence", "## Summary"):
+            self.assertNotIn(leaked, stdin)
+        self.assertIn(stdin, res.stdout)
+        self.assertIn("marc-young/software-factory", res.stdout)
+        self.assertIn("[y/N] ", res.stdout)
+        self.assertTrue(res.stdout.endswith("filed https://github.com/o/r/issues/99\n"), res.stdout)
+
+    def test_upstream_repo_from_config(self):
+        for url in ("https://github.com/acme/sf.git", "https://github.com/acme/sf", "https://github.com/acme/sf/",
+                    "git@github.com:acme/sf.git", "git@github.com:acme/sf"):
+            with self.subTest(url=url):
+                self.write_local_config({"upstream_url": url})
+                res, calls = self.upstream()
+                self.assertEqual(res.returncode, 0, res.stderr)
+                [create] = self.creates(calls)
+                self.assertEqual(create["args"][create["args"].index("--repo") + 1], "acme/sf")
+
+    def test_upstream_repo_from_update(self):
+        res, calls = self.upstream()
+        self.assertEqual(res.returncode, 0, res.stderr)
+        [create] = self.creates(calls)
+        self.assertEqual(create["args"][create["args"].index("--repo") + 1], "marc-young/software-factory")
+
+    def test_upstream_refuses_non_github_url(self):
+        for url in ("https://gitlab.com/acme/sf.git", "/srv/git/software-factory", "C:/repos/sf",
+                    "https://github.com/acme/sf/tree/main", "https://github.com/acme", 5):
+            with self.subTest(url=url):
+                self.write_local_config({"upstream_url": url})
+                res, calls = self.upstream()
+                self.assertEqual(res.returncode, 1)
+                self.assertTrue(res.stderr.startswith("health:"), res.stderr)
+                self.assertIn("isn't a GitHub repository", res.stderr)
+                self.assertEqual(self.creates(calls), [])
+
+    def test_upstream_refuses_without_any_url(self):
+        update = self.factory / "bin" / "update"
+        update.write_text(re.sub(r"(?m)^UPSTREAM_URL = .*\n", "", update.read_text(encoding="utf-8")),
+                          encoding="utf-8")
+        res, calls = self.upstream()
+        self.assertEqual(res.returncode, 1)
+        self.assertIn("no UPSTREAM_URL", res.stderr)
+        self.assertEqual(calls, [])
+
+    def test_upstream_asks_first(self):
+        for answer in ("n\n", "\n", "", "no\n", "maybe\n"):
+            with self.subTest(answer=answer):
+                res, calls = self.upstream(input=answer)
+                self.assertNotEqual(res.returncode, 0)
+                self.assertTrue(res.stderr.startswith("health: filed nothing"), res.stderr)
+                self.assertIn("[y/N] ", res.stdout)
+                self.assertEqual(calls, [])
+        for answer in ("y\n", " YES \n"):
+            with self.subTest(answer=answer):
+                res, calls = self.upstream(input=answer)
+                self.assertEqual(res.returncode, 0, res.stderr)
+                [create] = self.creates(calls)
+                self.assertEqual(calls, [create])
+                args = create["args"]
+                self.assertIn("--repo", args)
+                for flag in ("--label", "--assignee", "--yes"):
+                    self.assertNotIn(flag, args)
+                self.assertEqual(args[args.index("--body-file") + 1], "-")
 
 
 RULE = "<!-- factory-rule: 2026-11-24-reviewer-code-no-result -->\nWrite the review file first.\n"
