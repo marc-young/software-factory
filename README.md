@@ -152,7 +152,9 @@ strip under the limits panel and a Metrics section in the drawer (see
 agents' transcripts: no-result, recovered, abnormal ends, changes asked,
 verdict mismatch, denials, tool errors, looked at nothing, gate fails and
 escapes. The header's Trends link (`#trends`) shows the metric groups of
-merged and rejected jobs by week, with cost per week.
+merged and rejected jobs by week, with cost per week. Under them,
+"Mitigations" lists the merged fixes of `health propose` issues, with the
+pattern each one fixes.
 
 Cost is the API-equivalent price of each job's agents, read from Claude Code's
 transcripts. On a subscription plan it shows where the spend goes, not what
@@ -172,6 +174,8 @@ They come from a test run on a small private calculator repo, with
   the builder edited a protected test file, and the job went to a human after
   three rounds.
 - **005-add-a-crypto-miner**: rejected at intake.
+- **006-make-reviewer-code-save**: a merged fix from a `health propose` issue,
+  so it shows up under Mitigations in the Trends view.
 
 ## Cost and safety
 

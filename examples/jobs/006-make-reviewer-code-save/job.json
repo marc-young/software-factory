@@ -1,0 +1,32 @@
+{
+  "id": "006-make-reviewer-code-save",
+  "issue": 6,
+  "title": "Make reviewer-code save its review before it replies",
+  "issue_url": null,
+  "pr": 9,
+  "pr_url": null,
+  "branch": "factory/006-make-reviewer-code-save",
+  "worktree": "<repo>/.worktrees/006-make-reviewer-code-save",
+  "stage": "merged",
+  "round": 1,
+  "round_limit": 3,
+  "intake": {
+    "decision": "ACCEPT",
+    "rescoped": false,
+    "risk": "low",
+    "surfaces": []
+  },
+  "agents": {
+    "builder": "haiku",
+    "reviewers": {
+      "code": "haiku"
+    }
+  },
+  "gate": "PASS",
+  "reviews": {
+    "code": "PASS"
+  },
+  "cost_usd": 0.11,
+  "started": "2026-10-28T10:04:12Z",
+  "ended": "2026-10-28T10:12:00Z"
+}
