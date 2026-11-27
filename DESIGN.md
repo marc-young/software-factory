@@ -26,7 +26,7 @@ skim a job on the dashboard and read the detail only where it matters.
 | Status line | `factory/bin/statusline` | Saves the 5-hour and weekly limit usage to `limits.json`, for the dashboard and `resume-at`. |
 | Resume time | `factory/bin/resume-at` | Reads `limits.json` and prints when to resume. The orchestrator books a one-shot `/factory run` in its own session at that time. |
 | Update | `factory/bin/update` | Merges a new software-factory version into the project on a `factory-update/<short-sha>` branch, using the files in `factory/manifest.txt` and the base commit in `factory/UPSTREAM`. Gate-protected files it prints as `manual` and leaves alone. It prints the manual steps of the new entries in upstream's `CHANGELOG.md`, which stays upstream and is read from the fetched commit. `--check` files an update issue when upstream is newer; `--pr` pushes the branch and opens a PR for it. |
-| Health | `factory/bin/health` | Adds up agent failures from each job's `agent-runs.json` and files across the last jobs, and flags the agent/model/failure-kind rows that repeat across jobs; the orchestrator prints it at the end of `/factory run`. Plain `health` is read-only; `propose` files a diagnosis's issue, and `apply`, run only by a human, commits a diagnosis's local fix. |
+| Health | `factory/bin/health` | Adds up agent failures from each job's `agent-runs.json` and files across the last jobs, and flags the agent/model/failure-kind rows that repeat across jobs; the orchestrator prints it at the end of `/factory run`. Plain `health` is read-only; `propose` files a diagnosis's issue (in an install, with a note that the fix belongs upstream), `propose --upstream`, run only by a human, files a trimmed copy in software-factory, and `apply`, run only by a human, commits a diagnosis's local fix. |
 | Reviewer evals | `evals/` | Test cases from past reviewer misses, planted bugs and clean controls, plus `prepare` and `grade`, for measuring the reviewers. Run with `/factory eval reviewers`. Only in software-factory; not shipped. |
 | Checks | `factory/checks.sh` | The repo's test, lint, typecheck and build commands. The only repo-specific script. |
 | Exit | the PR | Every job ends as a PR that closes its issue. Merging it is the approval. |
@@ -260,6 +260,21 @@ those two kinds of target and never `checks.sh` (a `checks.sh` fix is described
 under `## Fix` for a human to make), refuses a dirty tree and a rule already
 applied, and shows the change and asks before it commits. The orchestrator
 never runs it.
+
+**In an install, a factory-scope fix belongs upstream.** A `SCOPE: factory`
+fix changes files shipped from software-factory, which `update` overwrites, so
+a job that builds it in the project loses it on the next update. In an install
+(`factory/UPSTREAM` exists) `health propose` still files the issue locally, but
+its body opens with a note that the fix belongs upstream, and its printed line
+names `factory/bin/health propose --upstream <diagnosis>`. That command files
+the diagnosis in the upstream repo (`upstream_url`, else `update`'s
+`UPSTREAM_URL`) with only its title and its `## Root cause`, `## Fix` and
+`## Prediction` sections: the evidence, summary and issue body quote
+transcripts, job ids and project code, which must not leave the project. Even
+those three sections come from a model that read transcripts, so it shows the
+whole issue and asks a human every time, with no `--yes`, and the orchestrator
+never runs it. It adds no label and takes no proposal slot, since upstream
+triages its own issues.
 
 ## Guardrails
 

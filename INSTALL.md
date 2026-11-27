@@ -248,6 +248,14 @@ into `factory/config.local.json`, after showing the diff and asking, and
 commits on the current branch. Run it on the base branch, or open a direct PR
 from the branch you run it on.
 
+A `SCOPE: factory` diagnosis fixes files shipped from software-factory. In an
+install, the `factory:proposed` issue that `health propose` files opens with a
+note that the fix belongs upstream; don't build it in the project. To file it
+upstream, run `factory/bin/health propose --upstream <diagnosis>` yourself: it
+shows the issue it will file in software-factory's repo (the title and the
+`## Root cause`, `## Fix` and `## Prediction` sections only) and asks before it
+files.
+
 **`AGENTS.md`** (or `CLAUDE.md`, whichever the project uses; create `AGENTS.md`
 if neither exists). Every agent reads it. Make sure it says:
 

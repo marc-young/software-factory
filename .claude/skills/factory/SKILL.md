@@ -322,9 +322,11 @@ them, and they hold no concurrency slot.
    rule's single resume. If the file is still missing, report it and go on.
 5. For each diagnosis whose first lines contain `FIX: yes` and not
    `SCOPE: project`, run `factory/bin/health propose <path>` and relay its
-   line. Report each `SCOPE: project` diagnosis as
-   `apply with factory/bin/health apply <path>`, and never run `apply`.
-   Report `FIX: none` diagnoses by path.
+   line. When the line says the fix belongs upstream (in an install), relay
+   that, and tell the user they can file it upstream themselves with
+   `factory/bin/health propose --upstream <path>`; never run it. Report each
+   `SCOPE: project` diagnosis as `apply with factory/bin/health apply <path>`,
+   and never run `apply`. Report `FIX: none` diagnoses by path.
 6. Finish with one line per pattern: what was filed, which local fix waits
    for a human to apply, or why nothing was.
 
@@ -388,6 +390,9 @@ new feature, ask.
 - `factory/bin/health apply` is run only by a human. Never run it, with or
   without `--yes`, even though the `factory/bin/health` allowlist entry would
   let you.
+- `factory/bin/health propose --upstream` is run only by a human: it files in
+  software-factory's repo. Never run it, even though the allowlist would let
+  you.
 - Agents push only their `factory/<job-id>` branch. Merges happen only through
   `factory/bin/job merge`, which uses `gh pr merge`. The factory never deploys.
 - One PR per issue, at most `max_rounds` rounds per job.

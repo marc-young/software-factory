@@ -7,6 +7,16 @@ This file is not shipped: `factory/bin/update` reads it from the upstream
 commits it fetches and prints the manual steps of every entry that is new since
 the project's `factory/UPSTREAM`. See "Writing a changelog entry" in INSTALL.md.
 
+## #PRNUM: File SCOPE: factory diagnoses upstream from installed projects
+
+In an install, `factory/bin/health propose` still files a `SCOPE: factory`
+diagnosis locally, but the issue body opens with a note that the fix belongs
+in software-factory, and the printed line says so. The new
+`factory/bin/health propose --upstream <diagnosis>`, run only by a human, files
+the diagnosis's title and its `## Root cause`, `## Fix` and `## Prediction`
+sections in the upstream repo (`upstream_url`, else `factory/bin/update`'s
+default) after showing them and asking. The orchestrator never runs it.
+
 ## #PRNUM: Report local rules whose agent changed in factory/bin/update
 
 After the commit, `factory/bin/update` prints a `local rule <id> in

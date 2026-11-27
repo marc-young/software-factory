@@ -113,7 +113,7 @@ factory/
   bin/statusline              Claude Code status line; saves limit usage → limits.json
   bin/resume-at               limits.json → when to resume after a limit (cron time)
   bin/update                  merges a new software-factory version on a branch; --check files an update issue; --pr opens a PR
-  bin/health                  agent-runs.json across jobs → agent failures that repeat; proposals lists, propose files a fix
+  bin/health                  agent-runs.json across jobs → agent failures that repeat; proposals lists, propose files a fix, propose --upstream files it upstream
   bin/factory_config.py       loads config.json merged with config.local.json
   dashboard.html              the board
   manifest.txt                the shipped files
