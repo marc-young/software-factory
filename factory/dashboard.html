@@ -372,6 +372,7 @@ let lastLimits = ''
 let lastMetrics = ''
 let lastTrends = ''
 const roundCache = new Map() // "<job>/<n>" -> verdicts of a finished round
+const patternCache = new Map() // merged job id -> its issue.md pattern, or null
 let openJobId = null
 let openPath = null
 let openText = null
@@ -520,7 +521,7 @@ async function render() {
   const cost = jobs.reduce((sum, j) => sum + Number(j.cost_usd), 0)
   $('totals').textContent = `${running} running · $${cost.toFixed(2)} API-equivalent`
   renderMetricTotals()
-  renderTrends()
+  await renderTrends()
 }
 
 async function poll() {
@@ -678,8 +679,51 @@ function weekOf(ended) {
     .toISOString().slice(0, 10)
 }
 
-// One table per metric group, one row per week of merged and rejected jobs, newest first.
-function renderTrends() {
+// Mirrors KINDS and PATTERN_RE in factory/bin/health; tests/test_health.py keeps the kinds in step.
+const PATTERN_KINDS = ['no-result', 'abnormal-end', 'verdict-mismatch', 'denials', 'tool-errors', 'looked-at-nothing', 'gate-fail', 'escapes']
+const PATTERN_RE = new RegExp(`^[a-z0-9-]+\/[a-z0-9?-]+ (${PATTERN_KINDS.join('|')})$`)
+const MARKER_RE = /^<!-- factory-pattern: (\S+ \S+) -->$/
+
+// health propose ends an issue body with the marker; factory/bin/job quotes the body under ## Body.
+function patternOf(issueMd) {
+  let pattern = null
+  let inBody = false
+  for (const raw of issueMd.split('\n')) {
+    if (raw.startsWith('## ')) { inBody = raw.trim() === '## Body'; continue }
+    if (!inBody) continue
+    const m = raw.replace(/^> */, '').trim().match(MARKER_RE)
+    if (m && PATTERN_RE.test(m[1])) pattern = m[1]
+  }
+  return pattern
+}
+
+// A failed fetch isn't cached, so the next poll tries again.
+async function jobPattern(job) {
+  if (patternCache.has(job.id)) return patternCache.get(job.id)
+  try {
+    const p = patternOf(await fetchText(`jobs/${job.id}/issue.md`))
+    patternCache.set(job.id, p)
+    return p
+  } catch { return null }
+}
+
+// One row per merged fix of a health propose issue, newest first.
+async function mitigations() {
+  const merged = jobs.filter((j) => j.stage === 'merged' && weekOf(j.ended))
+  const patterns = await Promise.all(merged.map(jobPattern))
+  const rows = merged.map((job, i) => ({ job, pattern: patterns[i] })).filter((r) => r.pattern)
+    .sort((a, b) => new Date(b.job.ended) - new Date(a.job.ended))
+    .map(({ job, pattern }) => `<tr><td>${esc(weekOf(job.ended))}</td><td>${esc(pattern)}</td><td>${esc(job.title)}</td><td><div class="links">${links(job)}</div></td></tr>`)
+  const head = ['Week', 'Pattern', 'Job', 'Links'].map((h) => `<th>${esc(h)}</th>`).join('')
+  const body = rows.length
+    ? `<div class="scroll"><table><thead><tr>${head}</tr></thead><tbody>${rows.join('')}</tbody></table></div>`
+    : '<p class="note">No fixes from health proposals have merged yet.</p>'
+  return `<section class="trend"><h2>Mitigations</h2>${body}</section>`
+}
+
+// One table per metric group, one row per week of merged and rejected jobs, newest first,
+// then the Mitigations section.
+async function renderTrends() {
   const done = jobs.filter((j) => (j.stage === 'merged' || j.stage === 'rejected') && weekOf(j.ended))
   const weeks = new Map()
   for (const job of done) {
@@ -705,7 +749,7 @@ function renderTrends() {
     const head = ['Week', 'Jobs', ...all.metrics.keys(), 'Total cost', 'Avg cost'].map((h) => `<th>${esc(h)}</th>`).join('')
     return `<section class="trend"><h2>${esc(name)}</h2><div class="scroll"><table><thead><tr>${head}</tr></thead><tbody>${rows}</tbody></table></div></section>`
   })
-  const html = tables.join('') || '<p class="note">No finished jobs have metrics yet.</p>'
+  const html = (tables.join('') || '<p class="note">No finished jobs have metrics yet.</p>') + await mitigations()
   if (html !== lastTrends) {
     lastTrends = html
     $('trends-view').innerHTML = html

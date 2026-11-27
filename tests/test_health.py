@@ -507,5 +507,17 @@ class ApplyTest(FactoryTreeTest):
         self.assertFalse(self.rule.exists())
 
 
+class DashboardKindsTest(unittest.TestCase):
+    def test_dashboard_kinds_match_health(self):
+        repo = Path(__file__).resolve().parents[1]
+        health = (repo / "factory" / "bin" / "health").read_text(encoding="utf-8")
+        dashboard = (repo / "factory" / "dashboard.html").read_text(encoding="utf-8")
+        kinds = re.search(r"^KINDS = \(([^)]*)\)", health, re.M)
+        pattern_kinds = re.search(r"^const PATTERN_KINDS = \[([^\]]*)\]$", dashboard, re.M)
+        self.assertIsNotNone(kinds)
+        self.assertIsNotNone(pattern_kinds)
+        self.assertEqual(re.findall(r"'([^']*)'", pattern_kinds.group(1)), re.findall(r'"([^"]*)"', kinds.group(1)))
+
+
 if __name__ == "__main__":
     unittest.main()
