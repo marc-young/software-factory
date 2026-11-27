@@ -92,6 +92,12 @@ prints one `manual step #<PR>: <text>` line for each step of the entries that
 are new since `factory/UPSTREAM`. Do each one by hand, in a direct PR to the
 base branch when it touches a gate-protected file.
 
+After those, for each `<!-- factory-rule: <id> -->` marker in
+`factory/local/<agent>.md` of an agent whose `.claude/agents/<agent>.md`
+upstream changed, `update` prints a `local rule <id> in
+factory/local/<agent>.md: ...` line. It is only a reminder to check that the
+rule still applies to the new shipped text; `update` never changes the file.
+
 `factory/bin/gate` fails any branch that changes `.claude/settings.json` or
 `factory/config.json`, so `update` never writes or deletes them. For each one
 upstream changed, it prints `manual <path>` instead, and leaves the project's
