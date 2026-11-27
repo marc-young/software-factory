@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Flag agent failures that repeat across jobs, and file proposed fixes for them.
+"""Flag agent failures that repeat across jobs, and file or apply proposed fixes for them.
 
 Usage: health [--last <n>] [--json] | health proposals | health propose <diagnosis>
+       | health apply <diagnosis> [--yes]
 
 Adds up the failures in each job's agent-runs.json and files over the last <n>
 jobs (default: `window` in the `health` config block, or 30), per agent/model
@@ -14,17 +15,29 @@ repo's subagent transcripts. Plain health reads files only and never calls gh.
 for each, with the pattern from its marker line, then SLOTS <free>/<max>, where
 <max> is `max_open_proposals` (default 2). It writes nothing.
 
-`propose` checks a diagnostician's file (factory/health/diagnoses/*.md) and
-files its `## Issue` as a GitHub issue labelled factory:proposed and nothing
-else, with the pattern in a marker line at the end of the body. It refuses an
-incomplete diagnosis, one with FIX: none, and one filed while
-`max_open_proposals` proposals are open. It is the only subcommand that writes
-anything: the issue, and the label if it is missing. Only a human adds the
-queue label that builds it.
+A diagnostician's file (factory/health/diagnoses/*.md) has a SCOPE: header
+line. SCOPE: factory (the default when the line is missing) ends with
+`## Issue`; SCOPE: project ends with `## Local change`, fenced blocks whose
+info string is the target path: factory/local/<agent>.md (text to append,
+starting with a `<!-- factory-rule: <diagnosis name> -->` line) or
+factory/config.local.json (a JSON object to merge).
+
+`propose` checks a SCOPE: factory diagnosis and files its `## Issue` as a
+GitHub issue labelled factory:proposed and nothing else, with the pattern in a
+marker line at the end of the body. It refuses an incomplete diagnosis, one
+with FIX: none, a SCOPE: project one, and one filed while `max_open_proposals`
+proposals are open. Only a human adds the queue label that builds it.
+
+`apply`, run only by a human, checks a SCOPE: project diagnosis, allows only
+those two kinds of target, refuses a dirty tree and a rule already applied,
+shows the diff and asks before it writes the files and commits them on the
+current branch (--yes skips the question). It never calls gh. `propose` and
+`apply` are the only subcommands that write anything.
 
 FACTORY_GH, a path to a Python script, runs in place of `gh` (for tests).
 """
 
+import difflib
 import json
 import os
 import re
@@ -43,14 +56,18 @@ import factory_config  # noqa: E402
 FACTORY = Path(__file__).resolve().parents[1]
 REPO = FACTORY.parent
 DEFAULTS = {"window": 30, "min_count": 3, "min_jobs": 2, "max_open_proposals": 2}
-USAGE = "health [--last <n>] [--json] | health proposals | health propose <diagnosis>"
+USAGE = ("health [--last <n>] [--json] | health proposals | health propose <diagnosis>"
+         " | health apply <diagnosis> [--yes]")
 KINDS = ("no-result", "abnormal-end", "verdict-mismatch", "denials", "tool-errors", "looked-at-nothing",
          "gate-fail", "escapes")
 PATTERN_RE = re.compile(r"([a-z0-9-]+/[a-z0-9?-]+) (" + "|".join(KINDS) + ")")
 MARKER_RE = re.compile(r"<!-- factory-pattern: (\S+ \S+) -->")
 PROPOSED = "factory:proposed"
 UPDATE_TITLE = "Update the factory from software-factory"  # factory/bin/update's ISSUE_TITLE
-SECTIONS = ("Summary", "Evidence", "Root cause", "Category", "Fix", "Prediction", "Issue")
+SECTIONS = ("Summary", "Evidence", "Root cause", "Category", "Fix", "Prediction")
+LAST_SECTION = {"factory": "Issue", "project": "Local change"}  # by SCOPE
+LOCAL_RULE_RE = re.compile(r"factory/local/[a-z0-9][a-z0-9-]*\.md")
+LOCAL_CONFIG = "factory/config.local.json"
 
 
 def die(msg):
@@ -232,7 +249,8 @@ def proposals(limits):
 
 
 def read_diagnosis(path):
-    """(pattern, title, body) from a diagnostician's file. Dies on anything incomplete."""
+    """{pattern, scope, title, body} (SCOPE: factory) or {pattern, scope, local} (SCOPE: project) from a
+    diagnostician's file. Dies on anything incomplete."""
     try:
         text = Path(path).read_bytes().decode("utf-8")
     except OSError as e:
@@ -256,19 +274,25 @@ def read_diagnosis(path):
         die(f"{path} proposes no fix (FIX: none)")
     if fields["FIX"] != "yes":
         die(f"{path}: FIX must be yes or none, not {fields['FIX']!r}")
-    # Everything after `## Issue` is the issue, whose body may have `## ` headings of its own.
+    scope = fields.get("SCOPE", "factory")
+    if scope not in LAST_SECTION:
+        die(f"{path}: SCOPE must be project or factory, not {scope!r}")
+    last = LAST_SECTION[scope]
+    # Everything after the last section belongs to it: an issue body may have `## ` headings of its own.
     sections, name = {}, None
     for line in lines:
-        if name != "Issue" and line.startswith("## "):
+        if name != last and line.startswith("## "):
             name = line[3:].strip()
             sections.setdefault(name, [])
         elif name is not None:
             sections[name].append(line)
-    for section in SECTIONS:
+    for section in (*SECTIONS, last):
         if section not in sections:
             die(f"{path} has no ## {section} section")
         if not "\n".join(sections[section]).strip():
             die(f"{path}: the ## {section} section is empty")
+    if scope == "project":
+        return {"pattern": fields["PATTERN"], "scope": scope, "local": sections[last]}
     first, _, body = "\n".join(sections["Issue"]).strip().partition("\n")
     title = first[4:].strip() if first.startswith("### ") else ""
     if not title:
@@ -277,11 +301,15 @@ def read_diagnosis(path):
         die(f"{path}: ## Issue has a title but no body")
     if title == UPDATE_TITLE:
         die(f"{path}: the issue title {UPDATE_TITLE!r} is kept for factory updates")
-    return fields["PATTERN"], title, body.strip()
+    return {"pattern": fields["PATTERN"], "scope": scope, "title": title, "body": body.strip()}
 
 
 def propose(path, limits):
-    pattern, title, body = read_diagnosis(path)
+    diag = read_diagnosis(path)
+    if diag["scope"] == "project":
+        die(f"{path} is SCOPE: project, a local fix that no job builds; a human applies it with "
+            f"health apply {path}")
+    pattern, title, body = diag["pattern"], diag["title"], diag["body"]
     found = open_proposals()
     if len(found) >= limits["max_open_proposals"]:
         die(f"{len(found)} issues labelled {PROPOSED} are open, and health.max_open_proposals is "
@@ -295,6 +323,118 @@ def propose(path, limits):
     print(f"filed {url}")
 
 
+def local_blocks(path, lines):
+    """[(target, content)] from the fenced blocks of a ## Local change section. Prose outside them is ignored."""
+    blocks, fence = [], None
+    for line in lines:
+        if fence is None:
+            m = re.match(r"(`{3,})(.*)", line)
+            if m:
+                fence, target, content = m.group(1), m.group(2).strip(), []
+                if not target:
+                    die(f"{path}: a fence in ## Local change names no target path")
+        elif line.rstrip() == fence:
+            if any(t == target for t, _ in blocks):
+                die(f"{path}: ## Local change has two blocks for {target}")
+            blocks.append((target, "\n".join(content) + "\n"))
+            fence = None
+        else:
+            content.append(line)
+    if fence is not None:
+        die(f"{path}: the {fence} {target} block in ## Local change has no closing {fence}")
+    if not blocks:
+        die(f"{path}: ## Local change has no fenced block, so there is nothing to apply; read ## Fix")
+    return blocks
+
+
+def git(*args):
+    """git in REPO; stdout as text. On failure: die."""
+    res = subprocess.run(["git", *args], cwd=REPO, capture_output=True, text=True, encoding="utf-8")
+    if res.returncode != 0:
+        die(f"`git {' '.join(args)}` failed: {(res.stderr or res.stdout).strip()}")
+    return res.stdout
+
+
+def read_target(target):
+    """The current text of a target file, or None when it doesn't exist."""
+    file = REPO / target
+    if not file.exists():
+        return None
+    try:
+        return file.read_bytes().decode("utf-8")
+    except (OSError, UnicodeDecodeError) as e:
+        die(f"{target} can't be read: {e}")
+
+
+def apply(path, yes):
+    diag = read_diagnosis(path)
+    if diag["scope"] != "project":
+        die(f"{path} is SCOPE: factory, a fix for the factory to build; file it with health propose {path}")
+    blocks = local_blocks(path, diag["local"])
+    for target, _ in blocks:
+        if target != LOCAL_CONFIG and not LOCAL_RULE_RE.fullmatch(target):
+            die(f"{path}: {target!r} can't be applied; a block may target only {LOCAL_CONFIG} "
+                f"or factory/local/<agent>.md")
+        if not (REPO / target).resolve().is_relative_to(FACTORY):
+            die(f"{path}: {target} resolves outside factory/")
+    marker = f"<!-- factory-rule: {Path(path).stem} -->"
+    changes = []
+    for target, content in blocks:
+        old = read_target(target)
+        if target == LOCAL_CONFIG:
+            try:
+                block = json.loads(content)
+            except ValueError as e:
+                die(f"{path}: the {target} block isn't JSON: {e}")
+            if not isinstance(block, dict):
+                die(f"{path}: the {target} block must be a JSON object, not {type(block).__name__}")
+            try:
+                existing = {} if old is None else json.loads(old)
+            except ValueError as e:
+                die(f"{target} isn't JSON: {e}")
+            if not isinstance(existing, dict):
+                die(f"{target} must be a JSON object, not {type(existing).__name__}")
+            merged = factory_config.merge(existing, block)
+            if merged == existing:
+                die(f"{path}: the {target} block changes nothing (already applied)")
+            new = json.dumps(merged, indent=2) + "\n"
+        else:
+            if content.split("\n", 1)[0] != marker:
+                die(f"{path}: the {target} block must start with the line {marker}")
+            if old is not None and marker in old.replace("\r\n", "\n").split("\n"):
+                die(f"{path}: {target} already holds {marker} (already applied)")
+            new = content if not old else old + ("" if old.endswith("\n") else "\n") + content
+        changes.append((target, old, new))
+    if git("status", "--porcelain", "--untracked-files=no").strip():
+        die("the working tree has uncommitted changes to tracked files; commit or stash them first")
+    for target, old, _ in changes:
+        if old is not None and not git("ls-files", "--", target).strip():
+            die(f"{target} exists but isn't tracked; commit it or move it away first")
+    for target, old, new in changes:
+        for line in difflib.unified_diff((old or "").splitlines(), new.splitlines(),
+                                         f"a/{target}", f"b/{target}", lineterm=""):
+            print(line)
+    if not yes:
+        sys.stdout.write("Apply and commit? [y/N] ")
+        sys.stdout.flush()
+        if sys.stdin.readline().strip().lower() not in ("y", "yes"):
+            die("nothing applied")
+    for target, _, new in changes:
+        file = REPO / target
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_bytes(new.encode("utf-8"))
+    targets = [target for target, _, _ in changes]
+    git("add", "--", *targets)
+    resolved = Path(path).resolve()
+    shown = resolved.relative_to(REPO).as_posix() if resolved.is_relative_to(REPO) else path
+    res = subprocess.run(["git", "commit", "-q", "-m", f"Local rule: {diag['pattern']}", "-m", shown],
+                         cwd=REPO, capture_output=True, text=True, encoding="utf-8")
+    if res.returncode != 0:
+        die(f"`git commit` failed: {(res.stderr or res.stdout).strip()}; "
+            f"{', '.join(targets)} are written but not committed")
+    print(f"applied {path}: {git('rev-parse', '--short', 'HEAD').strip()}")
+
+
 def main(argv):
     limits = thresholds(factory_config.load(FACTORY))
     if argv[:1] == ["proposals"]:
@@ -306,6 +446,12 @@ def main(argv):
         if len(argv) != 2:
             die(f"propose needs one diagnosis file; usage: {USAGE}")
         propose(argv[1], limits)
+        return
+    if argv[:1] == ["apply"]:
+        rest = [a for a in argv[1:] if a != "--yes"]
+        if len(argv) - 1 - len(rest) > 1 or len(rest) != 1 or rest[0].startswith("-"):
+            die(f"apply needs one diagnosis file and an optional --yes; usage: {USAGE}")
+        apply(rest[0], "--yes" in argv[1:])
         return
     last, as_json = parse_args(argv, limits["window"])
     jobs_dir = FACTORY / "jobs"
