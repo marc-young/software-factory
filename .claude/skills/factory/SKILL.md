@@ -55,7 +55,7 @@ through the scripts. `factory/jobs/` is gitignored runtime state.
 <repo>/factory/bin/route                       risk + surfaces → the job's agents
 <repo>/factory/bin/resume-at                   limits.json → the cron time to resume at after a limit
 <repo>/factory/bin/update                      merges a new software-factory version; --check files the update issue
-<repo>/factory/bin/health                      repeated agent failures → PATTERN lines; propose files a diagnosis's issue
+<repo>/factory/bin/health                      repeated agent failures → PATTERN lines; propose files a diagnosis's issue; apply (human only) applies a local fix
 <repo>/factory/update.off                      if it exists, /factory run doesn't run update --check
 <repo>/factory/jobs/<job-id>/job.json          the job's state; the dashboard reads it
 <repo>/factory/jobs/<job-id>/issue.md          the issue, quoted as data
@@ -320,10 +320,13 @@ them, and they hold no concurrency slot.
 4. A diagnostician that returns without its file
    (`factory/health/diagnoses/<date>-<agent>-<kind>.md`) gets the missing-file
    rule's single resume. If the file is still missing, report it and go on.
-5. For each diagnosis whose first lines contain `FIX: yes`, run
-   `factory/bin/health propose <path>` and relay its line. Report `FIX: none`
-   diagnoses by path.
-6. Finish with one line per pattern: what was filed, or why nothing was.
+5. For each diagnosis whose first lines contain `FIX: yes` and not
+   `SCOPE: project`, run `factory/bin/health propose <path>` and relay its
+   line. Report each `SCOPE: project` diagnosis as
+   `apply with factory/bin/health apply <path>`, and never run `apply`.
+   Report `FIX: none` diagnoses by path.
+6. Finish with one line per pattern: what was filed, which local fix waits
+   for a human to apply, or why nothing was.
 
 ## /factory <anything>
 
@@ -382,6 +385,9 @@ new feature, ask.
 - `factory/bin/health propose` labels proposals `factory:proposed` only. Only a
   human adds `factory` to one, so a proposal built from transcript text never
   reaches the queue on its own. Never add `factory` to a proposal yourself.
+- `factory/bin/health apply` is run only by a human. Never run it, with or
+  without `--yes`, even though the `factory/bin/health` allowlist entry would
+  let you.
 - Agents push only their `factory/<job-id>` branch. Merges happen only through
   `factory/bin/job merge`, which uses `gh pr merge`. The factory never deploys.
 - One PR per issue, at most `max_rounds` rounds per job.
