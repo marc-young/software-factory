@@ -192,12 +192,16 @@ def who(run):
 
 
 def timestamp(value):
-    """A timezone-aware datetime from an ISO string, or None."""
+    """A timezone-aware datetime from an ISO string, or None. Python 3.10's fromisoformat takes no `Z`
+    and only 3 or 6 fractional digits, so both are normalized first."""
+    if not isinstance(value, str):
+        return None
+    value = re.sub(r"\.(\d+)", lambda m: "." + (m.group(1) + "00000")[:6], value.replace("Z", "+00:00"))
     try:
-        t = datetime.fromisoformat(value) if isinstance(value, str) else None
+        t = datetime.fromisoformat(value)
     except ValueError:
         return None
-    return t if t is not None and t.tzinfo is not None else None
+    return t if t.tzinfo is not None else None
 
 
 def job_started(d):

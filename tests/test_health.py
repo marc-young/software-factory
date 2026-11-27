@@ -742,6 +742,16 @@ class RulesTest(FactoryTreeTest):
         self.assertEqual(self.rules(), f"RULE  {RULE_ID}  reviewer-code/sonnet no-result  "
                                        "0.162 -> 0.000 (0/4)  target 0.050  ok\n")
 
+    def test_z_and_fractional_timestamps(self):
+        self.commit(self.write_rule())
+        self.write_diagnosis()
+        stamps = ["2026-03-01T00:00:00Z", "2026-03-01T00:00:00.5Z", "2026-03-01T00:00:00.1234567Z",
+                  "2026-03-01T00:00:00.123+00:00", "2026-01-31T23:59:59.99Z", "2026-03-01T00:00:00"]
+        self.write_runs("040-a", [run(i, started=s, file_first_try=i % 2 == 0) for i, s in enumerate(stamps)])
+        # The last two runs are left out: one is before the commit, one has no timezone.
+        self.assertEqual(self.rules(), f"RULE  {RULE_ID}  reviewer-code/sonnet no-result  "
+                                       "0.162 -> 0.500 (2/4)  target 0.050  missed\n")
+
     def test_gate_fail_anchor(self):
         self.commit(self.write_rule())
         self.write_diagnosis(pattern="builder/opus gate-fail",
