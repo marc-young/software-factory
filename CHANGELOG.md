@@ -7,6 +7,12 @@ This file is not shipped: `factory/bin/update` reads it from the upstream
 commits it fetches and prints the manual steps of every entry that is new since
 the project's `factory/UPSTREAM`. See "Writing a changelog entry" in INSTALL.md.
 
+## #PRNUM: Report local rules whose agent changed in factory/bin/update
+
+After the commit, `factory/bin/update` prints a `local rule <id> in
+factory/local/<agent>.md: ...` line for each `factory-rule` marker in the local
+file of an agent upstream changed, as a reminder to check the rule still applies.
+
 ## #74: Let diagnoses propose project-owned local rules, applied by `health apply`
 
 A diagnosis now has a `SCOPE: project | factory` header line; one without it

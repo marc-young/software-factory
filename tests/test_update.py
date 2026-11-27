@@ -595,6 +595,40 @@ class UpdateTest(unittest.TestCase):
         self.assertEqual(res.returncode, 0, res.stderr)
         self.assertEqual(self.step_lines(res), [])
 
+    def local_rule_lines(self, res):
+        return [line for line in res.stdout.splitlines() if line.startswith("local rule")]
+
+    def test_local_rules_of_changed_agent(self):
+        _, new = self.base_and_new({".claude/agents/x.md": "x\n"}, {".claude/agents/x.md": "x2\n"})
+        self.proj.write("factory/local/x.md", "# x\n\n<!-- factory-rule: r1 -->\nrule one\n\n"
+                        "  <!-- factory-rule: r2 -->\nrule two\n")
+        self.proj.commit()
+        res = self.update()
+        self.assertEqual(res.returncode, 0, res.stderr)
+        lines = res.stdout.splitlines()
+        committed = lines.index(f"committed on branch factory-update/{new[:7]}; review it, resolve any conflicts "
+                                "there, then merge it")
+        self.assertEqual(self.local_rule_lines(res), [
+            "local rule r1 in factory/local/x.md: .claude/agents/x.md changed upstream; check it still applies",
+            "local rule r2 in factory/local/x.md: .claude/agents/x.md changed upstream; check it still applies"])
+        self.assertEqual(lines[committed + 1:], self.local_rule_lines(res))
+        self.assert_clean_on(new[:7])
+
+    def test_no_local_rules_for_unchanged_agent(self):
+        self.base_and_new({".claude/agents/x.md": "x\n", "factory/a.md": "a\n"}, {"factory/a.md": "a2\n"})
+        self.proj.write("factory/local/x.md", "<!-- factory-rule: r1 -->\nrule one\n")
+        self.proj.commit()
+        res = self.update()
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual(self.local_rule_lines(res), [])
+
+    def test_no_local_rules_without_local_file(self):
+        self.base_and_new({".claude/agents/x.md": "x\n"}, {".claude/agents/x.md": "x2\n"})
+        res = self.update()
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertIn("updated .claude/agents/x.md", res.stdout.splitlines())
+        self.assertEqual(self.local_rule_lines(res), [])
+
     def test_check_body_lists_manual_steps(self):
         self.changelog_update(CHANGELOG_BASE, CHANGELOG_NEW)
         res, calls = self.check()
