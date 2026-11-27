@@ -151,7 +151,8 @@ strip under the limits panel and a Metrics section in the drawer (see
 [`INSTALL.md`](INSTALL.md)). The factory adds its own "Factory" group from its
 agents' transcripts: no-result, recovered, abnormal ends, changes asked,
 verdict mismatch, denials, tool errors, looked at nothing, gate fails and
-escapes.
+escapes. The header's Trends link (`#trends`) shows the metric groups of
+merged and rejected jobs by week, with cost per week.
 
 Cost is the API-equivalent price of each job's agents, read from Claude Code's
 transcripts. On a subscription plan it shows where the spend goes, not what
