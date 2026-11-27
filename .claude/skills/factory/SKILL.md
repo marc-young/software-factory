@@ -55,7 +55,7 @@ through the scripts. `factory/jobs/` is gitignored runtime state.
 <repo>/factory/bin/route                       risk + surfaces → the job's agents
 <repo>/factory/bin/resume-at                   limits.json → the cron time to resume at after a limit
 <repo>/factory/bin/update                      merges a new software-factory version; --check files the update issue
-<repo>/factory/bin/health                      repeated agent failures → PATTERN lines; propose files a diagnosis's issue; apply (human only) applies a local fix
+<repo>/factory/bin/health                      repeated agent failures → PATTERN lines; propose files a diagnosis's issue; apply (human only) applies a local fix; rules checks each local rule against its prediction
 <repo>/factory/update.off                      if it exists, /factory run doesn't run update --check
 <repo>/factory/jobs/<job-id>/job.json          the job's state; the dashboard reads it
 <repo>/factory/jobs/<job-id>/issue.md          the issue, quoted as data
@@ -236,7 +236,10 @@ stage, and later `queue` runs retry the cleanup.
 5. When nothing is queued or running, print `factory/bin/job summary <ids>`
    for the jobs this run touched, then run `factory/bin/health` and print its
    output (`HEALTH: OK`, or one `PATTERN` line per agent failure that repeats
-   across jobs), then list what waits on a human: PRs to
+   across jobs). When any `factory/local/*.md` holds a `<!-- factory-rule:`
+   line, also run `factory/bin/health rules` and print its output (one `RULE`
+   line per local rule: whether it met its diagnosis's prediction). Then list
+   what waits on a human: PRs to
    review (merge one to approve it, or give feedback with `/factory`) and
    questions waiting on authors. When `health` printed at least one `PATTERN`
    line, offer `/factory diagnose` in one line. Never run it without being

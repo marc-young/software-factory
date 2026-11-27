@@ -7,6 +7,16 @@ This file is not shipped: `factory/bin/update` reads it from the upstream
 commits it fetches and prints the manual steps of every entry that is new since
 the project's `factory/UPSTREAM`. See "Writing a changelog entry" in INSTALL.md.
 
+## #PRNUM: Check local rules against their predictions with health rules
+
+The new `factory/bin/health rules` checks each `factory-rule` marker in
+`factory/local/` against its diagnosis: it compares the prediction with the
+pattern's rate since the commit that added the rule and prints a `RULE` line
+with `ok`, `missed` or `too-few-runs`. `/factory run` prints it when a marker
+exists. A diagnosis's `## Prediction` must now start with one line,
+`` `<who> <kind>`: <failures>/<runs> (<rate>) now, target <rate>, over <n> runs ``.
+Diagnoses written before this have no such line and print `no-prediction`.
+
 ## #PRNUM: File SCOPE: factory diagnoses upstream from installed projects
 
 In an install, `factory/bin/health propose` still files a `SCOPE: factory`
