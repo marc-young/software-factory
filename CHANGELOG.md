@@ -7,6 +7,12 @@ This file is not shipped: `factory/bin/update` reads it from the upstream
 commits it fetches and prints the manual steps of every entry that is new since
 the project's `factory/UPSTREAM`. See "Writing a changelog entry" in INSTALL.md.
 
+## #PRNUM: Start reviewer servers with run_in_background, not `&`
+
+reviewer-ui and reviewer-ux now start every server with the Bash tool's
+`run_in_background: true` and check the port in a separate Bash call, instead
+of backgrounding the server with `&`.
+
 ## #PRNUM: Check for the optional local file with Glob in every agent
 
 Every agent now checks for its optional `factory/local/<agent>.md` with the
