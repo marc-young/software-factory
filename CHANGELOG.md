@@ -7,6 +7,13 @@ This file is not shipped: `factory/bin/update` reads it from the upstream
 commits it fetches and prints the manual steps of every entry that is new since
 the project's `factory/UPSTREAM`. See "Writing a changelog entry" in INSTALL.md.
 
+## #PRNUM: Check for the optional local file with Glob in every agent
+
+Every agent now checks for its optional `factory/local/<agent>.md` with the
+Glob tool and reads it only when Glob finds it, rather than probing for it in
+Bash. A missing file no longer shows up as a Bash tool error in
+`factory/bin/health`.
+
 ## #PRNUM: Check local rules against their predictions with health rules
 
 The new `factory/bin/health rules` checks each `factory-rule` marker in
