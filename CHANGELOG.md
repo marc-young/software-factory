@@ -7,20 +7,20 @@ This file is not shipped: `factory/bin/update` reads it from the upstream
 commits it fetches and prints the manual steps of every entry that is new since
 the project's `factory/UPSTREAM`. See "Writing a changelog entry" in INSTALL.md.
 
-## #PRNUM: Start reviewer servers with run_in_background, not `&`
+## #91: Start reviewer servers with run_in_background, not `&`
 
 reviewer-ui and reviewer-ux now start every server with the Bash tool's
 `run_in_background: true` and check the port in a separate Bash call, instead
 of backgrounding the server with `&`.
 
-## #PRNUM: Check for the optional local file with Glob in every agent
+## #89: Check for the optional local file with Glob in every agent
 
 Every agent now checks for its optional `factory/local/<agent>.md` with the
 Glob tool and reads it only when Glob finds it, rather than probing for it in
 Bash. A missing file no longer shows up as a Bash tool error in
 `factory/bin/health`.
 
-## #PRNUM: Check local rules against their predictions with health rules
+## #83: Check local rules against their predictions with health rules
 
 The new `factory/bin/health rules` checks each `factory-rule` marker in
 `factory/local/` against its diagnosis: it compares the prediction with the
@@ -30,7 +30,7 @@ exists. A diagnosis's `## Prediction` must now start with one line,
 `` `<who> <kind>`: <failures>/<runs> (<rate>) now, target <rate>, over <n> runs ``.
 Diagnoses written before this have no such line and print `no-prediction`.
 
-## #PRNUM: File SCOPE: factory diagnoses upstream from installed projects
+## #82: File SCOPE: factory diagnoses upstream from installed projects
 
 In an install, `factory/bin/health propose` still files a `SCOPE: factory`
 diagnosis locally, but the issue body opens with a note that the fix belongs
@@ -40,7 +40,7 @@ the diagnosis's title and its `## Root cause`, `## Fix` and `## Prediction`
 sections in the upstream repo (`upstream_url`, else `factory/bin/update`'s
 default) after showing them and asking. The orchestrator never runs it.
 
-## #PRNUM: Report local rules whose agent changed in factory/bin/update
+## #79: Report local rules whose agent changed in factory/bin/update
 
 After the commit, `factory/bin/update` prints a `local rule <id> in
 factory/local/<agent>.md: ...` line for each `factory-rule` marker in the local
