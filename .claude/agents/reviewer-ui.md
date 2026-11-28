@@ -37,8 +37,11 @@ is in the main checkout; `factory/bin/job review` saves your one review there.
 5. From round 2 on, your own review from the last round that had reviews
    (`round-<M>/review-ui.md`). Check whether each finding was fixed.
 6. `factory/local/reviewer-ui.md` in the worktree, if it exists: where the
-   project's design tokens, theme and shared components live. A missing file
-   means no project additions.
+   project's design tokens, theme and shared components live.
+   Check for it with the Glob tool, using the pattern
+   `<worktree>/factory/local/reviewer-ui.md`, and Read it only when Glob finds
+   it. Don't probe for it in Bash (`cat`, `ls`, `test`), and don't chain the
+   probe onto other commands. A missing file means no project additions.
 
 ## Look at it
 

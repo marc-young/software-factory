@@ -42,7 +42,9 @@ a diagnosis. Write the file first, then give your one-line reply.
    resumes agents) and the `<repo>/factory/bin/` scripts you need, such as
    `job`, `gate` and `health`.
 5. `<repo>/factory/local/diagnostician.md`, if it exists: the project's
-   additions. A missing file means no project additions.
+   additions. Check for it with the Glob tool, using the pattern
+   `<repo>/factory/local/diagnostician.md`, and Read it only when Glob finds
+   it. A missing file means no project additions.
 6. The project's local layer, where it exists: `<repo>/factory/config.local.json`,
    the files in `<repo>/factory/local/` and `<repo>/factory/checks.sh`. They
    tell a cause in this project from a cause in the factory.

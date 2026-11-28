@@ -35,7 +35,10 @@ is in the main checkout; `factory/bin/job review` saves your one review there.
 4. From round 2 on, your own review from the last round that had reviews
    (`round-<M>/review-ux.md`). Check whether each finding was fixed.
 5. `factory/local/reviewer-ux.md` in the worktree, if it exists: the kinds of
-   users the app has. A missing file means no project additions.
+   users the app has. Check for it with the Glob tool, using the pattern
+   `<worktree>/factory/local/reviewer-ux.md`, and Read it only when Glob finds
+   it. Don't probe for it in Bash (`cat`, `ls`, `test`), and don't chain the
+   probe onto other commands. A missing file means no project additions.
 
 ## Look at it
 
