@@ -2,7 +2,7 @@
 """Flag agent failures that repeat across jobs, and file or apply proposed fixes for them.
 
 Usage: health [--last <n>] [--json] | health proposals | health propose <diagnosis>
-       | health propose --upstream <diagnosis> | health apply <diagnosis> [--yes]
+       | health propose --upstream <diagnosis> | health apply <diagnosis> [--yes] | health rules
 
 Adds up the failures in each job's agent-runs.json and files over the last <n>
 jobs (default: `window` in the `health` config block, or 30), per agent/model
@@ -43,6 +43,22 @@ shows the diff and asks before it writes the files and commits them on the
 current branch (--yes skips the question). It never calls gh. `propose` and
 `apply` are the only subcommands that write anything.
 
+`rules` checks each local rule against its diagnosis's prediction. It finds
+every `<!-- factory-rule: <id> -->` line in factory/local/*.md, takes the rule's
+start from the committer time of the oldest commit that added the marker under
+factory/local/ (`git log -S`), and reads factory/health/diagnoses/<id>.md: its
+PATTERN: header and the first line of its ## Prediction section,
+`` `<who> <kind>`: <failures>/<runs> (<rate>) now, target <rate>, over <n> runs ``.
+It counts that row as plain health does, over every job, but only activity
+later than the start: runs by their `started`, a gate-fail round by its latest
+builder run's `started`, and escapes by the job's job.json `started`. It prints
+`RULE  <id>  <who> <kind>  <before> -> <now> (<failures>/<runs>)  target <t>  <status>`
+for each rule, sorted by id. The status is ok (the rate is at or below the
+target), missed (above it) or too-few-runs (fewer than <n> runs). A rule with
+no diagnosis file, no valid prediction line or no commit prints
+`RULE  <id>  no-diagnosis`, `no-prediction` or `uncommitted`. With no marker, it
+prints `RULES: none`. It reads files and runs git only, and never calls gh.
+
 FACTORY_GH, a path to a Python script, runs in place of `gh` (for tests).
 """
 
@@ -52,6 +68,7 @@ import os
 import re
 import subprocess
 import sys
+from datetime import datetime
 from pathlib import Path
 
 # Windows: run in UTF-8 mode, as factory/bin/job does.
@@ -66,7 +83,7 @@ FACTORY = Path(__file__).resolve().parents[1]
 REPO = FACTORY.parent
 DEFAULTS = {"window": 30, "min_count": 3, "min_jobs": 2, "max_open_proposals": 2}
 USAGE = ("health [--last <n>] [--json] | health proposals | health propose <diagnosis>"
-         " | health propose --upstream <diagnosis> | health apply <diagnosis> [--yes]")
+         " | health propose --upstream <diagnosis> | health apply <diagnosis> [--yes] | health rules")
 KINDS = ("no-result", "abnormal-end", "verdict-mismatch", "denials", "tool-errors", "looked-at-nothing",
          "gate-fail", "escapes")
 PATTERN_RE = re.compile(r"([a-z0-9-]+/[a-z0-9?-]+) (" + "|".join(KINDS) + ")")
@@ -78,6 +95,9 @@ LAST_SECTION = {"factory": "Issue", "project": "Local change"}  # by SCOPE
 LOCAL_RULE_RE = re.compile(r"factory/local/[a-z0-9][a-z0-9-]*\.md")
 LOCAL_CONFIG = "factory/config.local.json"
 UPSTREAM_SECTIONS = ("Root cause", "Fix", "Prediction")  # all that propose --upstream sends
+RULE_RE = re.compile(r"<!-- factory-rule: (\S+) -->")  # as factory/bin/update scans them
+RATE = r"\d+(?:\.\d+)?"
+PREDICTION_RE = re.compile(rf"`([^`]+)`: (\d+)/(\d+) \(({RATE})\) now, target ({RATE}), over (\d+) runs\.?")
 GITHUB_URL_RE = re.compile(r"(?:https://github\.com/|git@github\.com:)"
                            r"([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:\.git)?/?")
 
@@ -171,11 +191,36 @@ def who(run):
     return f"{run.get('agent') or '?'}/{short_model(run.get('model'))}"
 
 
-def tally(window):
-    """{(who, kind): [runs, failures, set of short job ids]} over the jobs in the window."""
+def timestamp(value):
+    """A timezone-aware datetime from an ISO string, or None. Python 3.10's fromisoformat takes no `Z`
+    and only 3 or 6 fractional digits, so both are normalized first."""
+    if not isinstance(value, str):
+        return None
+    value = re.sub(r"\.(\d+)", lambda m: "." + (m.group(1) + "00000")[:6], value.replace("Z", "+00:00"))
+    try:
+        t = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    return t if t.tzinfo is not None else None
+
+
+def job_started(d):
+    """The started value of a job folder's job.json, or None."""
+    try:
+        job = json.loads((d / "job.json").read_bytes().decode("utf-8"))
+    except (OSError, UnicodeDecodeError, ValueError):
+        return None
+    return job.get("started") if isinstance(job, dict) else None
+
+
+def tally(window, since=None):
+    """{(who, kind): [runs, failures, set of short job ids]} over the jobs in the window. With since (a
+    timezone-aware datetime), only runs, rounds and jobs whose timestamp is later than it count."""
     rows = {}
 
-    def count(key, failed, short):
+    def count(key, failed, short, started=None):
+        if since is not None and not ((t := timestamp(started)) and t > since):
+            return
         row = rows.setdefault(key, [0, 0, set()])
         row[0] += 1
         if failed:
@@ -187,18 +232,18 @@ def tally(window):
         short = job_id.split("-", 1)[0]
         runs = read_runs(job_id, d / "agent-runs.json")
         for r in runs:
-            w = who(r)
+            w, started = who(r), r.get("started")
             if r.get("file_first_try") is not None:
-                count((w, "no-result"), r["file_first_try"] is False, short)
-            count((w, "abnormal-end"), r.get("end") != "handback", short)
+                count((w, "no-result"), r["file_first_try"] is False, short, started)
+            count((w, "abnormal-end"), r.get("end") != "handback", short, started)
             if r.get("verdict") and r.get("file"):
                 v = file_verdict(job_id, d / r["file"])
                 if v:
-                    count((w, "verdict-mismatch"), v != r["verdict"], short)
-            count((w, "denials"), (r.get("denials") or 0) > 0, short)
-            count((w, "tool-errors"), (r.get("tool_errors") or 0) > 0, short)
+                    count((w, "verdict-mismatch"), v != r["verdict"], short, started)
+            count((w, "denials"), (r.get("denials") or 0) > 0, short, started)
+            count((w, "tool-errors"), (r.get("tool_errors") or 0) > 0, short, started)
             if r.get("looked_at") is not None:
-                count((w, "looked-at-nothing"), str(r["looked_at"]).startswith("nothing"), short)
+                count((w, "looked-at-nothing"), str(r["looked_at"]).startswith("nothing"), short, started)
         for p in sorted(d.glob("round-*/checks.md")):
             if not re.fullmatch(r"round-\d+", p.parent.name):
                 continue
@@ -208,8 +253,10 @@ def tally(window):
             n = int(p.parent.name.removeprefix("round-"))
             builders = sorted((r for r in runs if r.get("agent") == "builder" and r.get("round") == n),
                               key=lambda r: (r.get("started") or "", r.get("id") or ""))
-            count((who(builders[-1]) if builders else "builder/?", "gate-fail"), gate == "FAIL", short)
-        count(("job/-", "escapes"), any(d.glob("feedback-*.md")), short)
+            count((who(builders[-1]) if builders else "builder/?", "gate-fail"), gate == "FAIL", short,
+                  builders[-1].get("started") if builders else None)
+        count(("job/-", "escapes"), any(d.glob("feedback-*.md")), short,
+              job_started(d) if since is not None else None)
     return rows
 
 
@@ -503,6 +550,84 @@ def apply(path, yes):
     print(f"applied {path}: {git('rev-parse', '--short', 'HEAD').strip()}")
 
 
+def local_rule_ids():
+    """The sorted distinct ids of the factory-rule markers in factory/local/*.md."""
+    ids = set()
+    local = FACTORY / "local"
+    for path in sorted(local.glob("*.md")) if local.is_dir() else []:
+        try:
+            text = path.read_bytes().decode("utf-8")
+        except (OSError, UnicodeDecodeError) as e:
+            die(f"factory/local/{path.name} can't be read: {e}")
+        for line in text.splitlines():
+            m = RULE_RE.fullmatch(line.strip())
+            if m:
+                ids.add(m.group(1))
+    return sorted(ids)
+
+
+def read_prediction(rule_id):
+    """(pattern, before, target, n) from a rule's diagnosis, or the status no-diagnosis or no-prediction.
+    Unlike read_diagnosis, it never dies."""
+    if "/" in rule_id or "\\" in rule_id or rule_id in (".", ".."):
+        return "no-diagnosis"
+    path = FACTORY / "health" / "diagnoses" / f"{rule_id}.md"
+    if not path.is_file():
+        return "no-diagnosis"
+    try:
+        lines = path.read_bytes().decode("utf-8").replace("\r\n", "\n").split("\n")
+    except (OSError, UnicodeDecodeError):
+        return "no-prediction"
+    pattern = None
+    for line in lines:
+        if not line.strip():
+            break
+        key, _, value = line.partition(":")
+        if key.strip().upper() == "PATTERN":
+            pattern = value.strip()
+    if pattern is None or not PATTERN_RE.fullmatch(pattern):
+        return "no-prediction"
+    first = None
+    for i, line in enumerate(lines):
+        if line.startswith("## ") and line[3:].strip() == "Prediction":
+            first = next((rest.strip() for rest in lines[i + 1:] if rest.strip()), None)
+            break
+    m = PREDICTION_RE.fullmatch(first) if first else None
+    if not m or m.group(1) != pattern or int(m.group(6)) < 1:
+        return "no-prediction"
+    return pattern, float(m.group(4)), float(m.group(5)), int(m.group(6))
+
+
+def rules():
+    ids = local_rule_ids()
+    if not ids:
+        print("RULES: none")
+        return
+    jobs_dir = FACTORY / "jobs"
+    found = sorted((d for d in jobs_dir.iterdir() if d.is_dir() and (d / "agent-runs.json").is_file()),
+                   key=lambda d: d.name) if jobs_dir.is_dir() else []
+    for rule_id in ids:
+        prediction = read_prediction(rule_id)
+        if isinstance(prediction, str):
+            print(f"RULE  {rule_id}  {prediction}")
+            continue
+        times = git("log", "-S", f"<!-- factory-rule: {rule_id} -->", "--reverse", "--format=%cI",
+                    "--", "factory/local").split()
+        since = timestamp(times[0]) if times else None
+        if since is None:
+            print(f"RULE  {rule_id}  uncommitted")
+            continue
+        pattern, before, target, n = prediction
+        runs, failures, _ = tally(found, since).get(tuple(pattern.split(" ")), [0, 0, set()])
+        if runs < n:
+            status = "too-few-runs"
+        else:
+            status = "ok" if failures / runs <= target else "missed"
+        now = f"{failures / runs:.3f}" if runs else "-"
+        print(f"RULE  {rule_id}  {pattern}  {before:.3f} -> {now} ({failures}/{runs})  target {target:.3f}  "
+              f"{status}")
+
+
 def main(argv):
     limits = thresholds(factory_config.load(FACTORY))
     if argv[:1] == ["proposals"]:
@@ -523,6 +648,11 @@ def main(argv):
         if len(argv) - 1 - len(rest) > 1 or len(rest) != 1 or rest[0].startswith("-"):
             die(f"apply needs one diagnosis file and an optional --yes; usage: {USAGE}")
         apply(rest[0], "--yes" in argv[1:])
+        return
+    if argv[:1] == ["rules"]:
+        if len(argv) != 1:
+            die(f"rules takes no arguments; usage: {USAGE}")
+        rules()
         return
     last, as_json = parse_args(argv, limits["window"])
     jobs_dir = FACTORY / "jobs"

@@ -1,7 +1,9 @@
 """Tests for factory/bin/health, on fixture job trees."""
 
 import json
+import os
 import re
+import subprocess
 import unittest
 from pathlib import Path
 
@@ -652,6 +654,176 @@ class ApplyTest(FactoryTreeTest):
                 self.assertIn("usage: health", res.stderr)
                 self.assertIn("health apply <diagnosis> [--yes]", res.stderr)
         self.assertFalse(self.rule.exists())
+
+
+RULE_ID = "2026-11-24-reviewer-code-no-result"
+PREDICTION = "`reviewer-code/sonnet no-result`: 6/37 (0.162) now, target 0.05, over 3 runs"
+COMMITTED = "2026-02-01T00:00:00Z"
+
+
+def later(n):
+    return f"2026-03-01T00:{n:02d}:00Z"
+
+
+def earlier(n):
+    return f"2026-01-15T00:{n:02d}:00+00:00"
+
+
+class RulesTest(FactoryTreeTest):
+    def setUp(self):
+        super().setUp()
+        self.init_repo()
+        self.git("config", "user.name", "t")
+        self.git("config", "user.email", "t@t")
+        self.git("config", "commit.gpgsign", "false")
+
+    def write_rule(self, rule_id=RULE_ID, agent="reviewer-code"):
+        path = self.factory / "local" / f"{agent}.md"
+        path.parent.mkdir(exist_ok=True)
+        old = path.read_text(encoding="utf-8") if path.exists() else ""
+        path.write_text(f"{old}<!-- factory-rule: {rule_id} -->\nA rule.\n", encoding="utf-8")
+        return f"factory/local/{agent}.md"
+
+    def commit(self, path, date=COMMITTED):
+        self.git("add", "--", path)
+        env = dict(os.environ, GIT_COMMITTER_DATE=date, GIT_AUTHOR_DATE=date)
+        subprocess.run(["git", "commit", "-q", "-m", "rule"], cwd=self.factory.parent, env=env, check=True,
+                       capture_output=True)
+
+    def write_diagnosis(self, rule_id=RULE_ID, prediction=PREDICTION, pattern="reviewer-code/sonnet no-result"):
+        path = self.factory / "health" / "diagnoses" / f"{rule_id}.md"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(diagnosis(header={"PATTERN": pattern, "SCOPE": "project"},
+                                  sections={"Prediction": prediction, "Issue": None,
+                                            "Local change": "None."}), encoding="utf-8")
+
+    def write_runs(self, job_id, runs):
+        d = self.jobs / job_id
+        d.mkdir(exist_ok=True)
+        (d / "agent-runs.json").write_text(json.dumps({"runs": runs}), encoding="utf-8")
+        return d
+
+    def rules(self, *args):
+        res = self.run_bin("health", "rules", *args)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        return res.stdout
+
+    def committed_rule(self, results):
+        """A committed rule with its diagnosis, and one run after the commit for each failed flag in results."""
+        self.commit(self.write_rule())
+        self.write_diagnosis()
+        self.write_runs("040-a", [run(i, started=later(i), file_first_try=not failed)
+                                  for i, failed in enumerate(results)])
+
+    def test_ok(self):
+        self.committed_rule([False] * 4)
+        self.assertEqual(self.rules(), f"RULE  {RULE_ID}  reviewer-code/sonnet no-result  "
+                                       "0.162 -> 0.000 (0/4)  target 0.050  ok\n")
+
+    def test_missed(self):
+        self.committed_rule([True, False, True, False])
+        self.assertEqual(self.rules(), f"RULE  {RULE_ID}  reviewer-code/sonnet no-result  "
+                                       "0.162 -> 0.500 (2/4)  target 0.050  missed\n")
+
+    def test_too_few_runs(self):
+        self.committed_rule([False, False])
+        self.assertEqual(self.rules(), f"RULE  {RULE_ID}  reviewer-code/sonnet no-result  "
+                                       "0.162 -> 0.000 (0/2)  target 0.050  too-few-runs\n")
+
+    def test_no_runs_since(self):
+        self.committed_rule([])
+        self.assertEqual(self.rules(), f"RULE  {RULE_ID}  reviewer-code/sonnet no-result  "
+                                       "0.162 -> - (0/0)  target 0.050  too-few-runs\n")
+
+    def test_runs_before_commit_not_counted(self):
+        self.committed_rule([False] * 4)
+        self.write_runs("030-b", [run(i, started=earlier(i), file_first_try=False) for i in range(5)]
+                        + [run(9, started=None, file_first_try=False), run(8, started="soon", file_first_try=False)])
+        self.assertEqual(self.rules(), f"RULE  {RULE_ID}  reviewer-code/sonnet no-result  "
+                                       "0.162 -> 0.000 (0/4)  target 0.050  ok\n")
+
+    def test_z_and_fractional_timestamps(self):
+        self.commit(self.write_rule())
+        self.write_diagnosis()
+        stamps = ["2026-03-01T00:00:00Z", "2026-03-01T00:00:00.5Z", "2026-03-01T00:00:00.1234567Z",
+                  "2026-03-01T00:00:00.123+00:00", "2026-01-31T23:59:59.99Z", "2026-03-01T00:00:00"]
+        self.write_runs("040-a", [run(i, started=s, file_first_try=i % 2 == 0) for i, s in enumerate(stamps)])
+        # The last two runs are left out: one is before the commit, one has no timezone.
+        self.assertEqual(self.rules(), f"RULE  {RULE_ID}  reviewer-code/sonnet no-result  "
+                                       "0.162 -> 0.500 (2/4)  target 0.050  missed\n")
+
+    def test_gate_fail_anchor(self):
+        self.commit(self.write_rule())
+        self.write_diagnosis(pattern="builder/opus gate-fail",
+                             prediction="`builder/opus gate-fail`: 3/6 (0.5) now, target 0.2, over 2 runs.")
+        for k, (started, gate) in enumerate([(earlier(1), "FAIL"), (later(1), "PASS"), (later(2), "FAIL")]):
+            d = self.write_runs(f"04{k}-a", [run(k, agent="builder", model="claude-opus-5-5", started=started)])
+            (d / "round-1").mkdir()
+            (d / "round-1" / "checks.md").write_text(f"GATE: {gate}\n", encoding="utf-8")
+            (d / "round-2").mkdir()
+            (d / "round-2" / "checks.md").write_text("GATE: FAIL\n", encoding="utf-8")  # builder/?, no time
+        self.assertEqual(self.rules(), f"RULE  {RULE_ID}  builder/opus gate-fail  "
+                                       "0.500 -> 0.500 (1/2)  target 0.200  missed\n")
+
+    def test_escapes_anchor(self):
+        self.commit(self.write_rule())
+        self.write_diagnosis(pattern="job/- escapes",
+                             prediction="`job/- escapes`: 3/10 (0.3) now, target 0.1, over 2 runs")
+        for job_id, started, escaped in [("041-a", "2026-01-01T00:00:00Z", True), ("042-b", later(1), False),
+                                         ("043-c", later(2), False), ("044-d", None, True)]:
+            self.write_runs(job_id, [run(1)])
+            if started:
+                (self.jobs / job_id / "job.json").write_text(json.dumps({"started": started}), encoding="utf-8")
+            if escaped:
+                (self.jobs / job_id / "feedback-1.md").write_text("More.\n", encoding="utf-8")
+        self.assertEqual(self.rules(), f"RULE  {RULE_ID}  job/- escapes  "
+                                       "0.300 -> 0.000 (0/2)  target 0.100  ok\n")
+
+    def test_short_statuses(self):
+        self.write_rule("a-missing")
+        self.write_rule("b-free-text")
+        self.write_rule("c-pattern-mismatch")
+        self.commit(self.write_rule("d-ok", agent="builder"))
+        self.commit("factory/local/reviewer-code.md")
+        self.write_rule("e-uncommitted")
+        self.write_rule("../f-escape")
+        self.write_diagnosis("b-free-text", prediction=SECTIONS["Prediction"])
+        self.write_diagnosis("c-pattern-mismatch", pattern="reviewer-code/opus no-result")
+        self.write_diagnosis("d-ok")
+        self.write_diagnosis("e-uncommitted")
+        self.write_runs("040-a", [run(i, started=later(i)) for i in range(3)])
+        self.assertEqual(self.rules(), "RULE  ../f-escape  no-diagnosis\n"
+                                       "RULE  a-missing  no-diagnosis\n"
+                                       "RULE  b-free-text  no-prediction\n"
+                                       "RULE  c-pattern-mismatch  no-prediction\n"
+                                       "RULE  d-ok  reviewer-code/sonnet no-result  "
+                                       "0.162 -> 0.000 (0/3)  target 0.050  ok\n"
+                                       "RULE  e-uncommitted  uncommitted\n")
+
+    def test_no_rules(self):
+        self.assertEqual(self.rules(), "RULES: none\n")
+        (self.factory / "local").mkdir()
+        (self.factory / "local" / "builder.md").write_text("- A rule with no marker.\n", encoding="utf-8")
+        self.assertEqual(self.rules(), "RULES: none\n")
+
+    def test_refuses_arguments(self):
+        for args in (["extra"], ["--json"]):
+            with self.subTest(args=args):
+                res = self.run_bin("health", "rules", *args)
+                self.assertEqual(res.returncode, 1)
+                self.assertTrue(res.stderr.startswith("health:"), res.stderr)
+                self.assertIn("health rules", res.stderr)
+
+    def test_plain_health_unchanged(self):
+        self.write_runs("040-a", [run(i, started=earlier(i), file_first_try=False) for i in range(3)])
+        self.write_runs("041-b", [run(i, started=None, file_first_try=False) for i in range(3)])
+        before = (self.run_bin("health").stdout, self.run_bin("health", "--json").stdout)
+        self.assertEqual(before[0], "PATTERN  reviewer-code/sonnet  no-result  6/6 runs  2 jobs  040,041\n")
+        self.commit(self.write_rule())
+        self.write_diagnosis()
+        self.assertEqual((self.run_bin("health").stdout, self.run_bin("health", "--json").stdout), before)
+        self.assertEqual(self.rules(), f"RULE  {RULE_ID}  reviewer-code/sonnet no-result  "
+                                       "0.162 -> - (0/0)  target 0.050  too-few-runs\n")
 
 
 class DashboardKindsTest(unittest.TestCase):

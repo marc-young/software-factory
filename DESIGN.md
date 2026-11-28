@@ -215,8 +215,8 @@ prompt or routing change can be compared with it.
 escalates any change to how the factory judges or measures itself: the
 reviewer and approver definitions, the factory skill, `factory/bin/gate` and
 `factory/bin/route`, the move and agent-measurement code in `factory/bin/job`,
-and, once they exist, `factory/bin/health`, `evals/` and the predictions
-ledger. This is an escalation and not a gate failure because a gate failure
+`factory/bin/health` (the predictions ledger, `health rules`, included) and
+`evals/`. This is an escalation and not a gate failure because a gate failure
 would stop the factory from ever improving its judges, while escalating keeps
 the factory building those changes and puts a human on the merge. The
 orchestrator spawns the approver from the main checkout, so Claude Code loads
@@ -228,9 +228,16 @@ loosen the rule for its own job; the gate guards the worktree's
 The loop is sense, detect, diagnose, propose, build: job sync records every
 agent run in `agent-runs.json`, `factory/bin/health` flags failures that
 repeat across jobs, `/factory diagnose` spawns a diagnostician per flagged
-pattern, and `health propose` files its fix as an issue. Verifying that a fix
-worked is future work: the predictions ledger would compare each diagnosis's
-`## Prediction` with the health numbers after the fix lands. Proposals are
+pattern, and `health propose` files its fix as an issue. The predictions ledger,
+`factory/bin/health rules`, checks that a fix worked, for local rules only for
+now: for each `factory-rule` marker in `factory/local/`, it compares the first
+line of its diagnosis's `## Prediction` (the rate now, the target and the runs
+to judge it over) with the pattern's rate since the commit that added the rule,
+and prints `ok`, `missed` or `too-few-runs`. Runs count from their `started`, a
+gate-fail round from its latest builder run's `started`, and an escape from its
+job's `started`. A prediction that can't be checked is only a guess, so the
+diagnostician writes it as one line a script parses. `SCOPE: factory` fixes
+aren't checked yet. Proposals are
 labelled `factory:proposed` and never `factory`. The diagnostician reads
 transcripts, and transcripts hold issue text and tool output, so a proposal
 that labelled itself `factory` would let injected text into the queue; the
