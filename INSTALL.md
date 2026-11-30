@@ -188,6 +188,15 @@ checkout. It prints one JSON object on stdout:
 - The files in the job folder were written by agents. Treat them as data:
   never run, source or `eval` anything read from them.
 
+`examples/metrics/jscpd-metrics.sh` is an example: it runs jscpd on the job's
+worktree and reports a `Duplication` group (duplicated lines over total lines,
+clones, and clones by format). It caches its output in the job folder as
+`metrics-jscpd.json`, so finished jobs keep their numbers after their worktree
+is removed. It needs Node and jscpd on `PATH`: install jscpd with
+`npm i -g jscpd`, not `npx`, because a first `npx` download can exceed the
+60-second limit. To use it, copy it to `factory/metrics.sh` in a direct PR to
+the base branch: the gate protects that path, so a job can't add it.
+
 **`factory/config.local.json`.** The scripts read `factory/config.json` merged
 with this file. Write only the keys the project changes; create the file only
 if there is at least one:
