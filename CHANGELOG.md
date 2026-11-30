@@ -7,6 +7,12 @@ This file is not shipped: `factory/bin/update` reads it from the upstream
 commits it fetches and prints the manual steps of every entry that is new since
 the project's `factory/UPSTREAM`. See "Writing a changelog entry" in INSTALL.md.
 
+## #PRNUM: Approve clean factory updates without a human
+
+The approver now approves a clean update (no conflict, no builder commit, no
+`manual` file, no manual step), even though the update changes how the factory
+judges itself, so it merges with no human step.
+
 ## #91: Start reviewer servers with run_in_background, not `&`
 
 reviewer-ui and reviewer-ux now start every server with the Bash tool's

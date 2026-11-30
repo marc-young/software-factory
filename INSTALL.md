@@ -120,9 +120,10 @@ upstream commits, any `manual` files, and the changelog's manual steps under
 factory picks the issue up and builds it like any job: the builder runs
 `factory/bin/update`, resolves the conflicts and opens a PR. When the update
 has a `manual` file or a manual step, the approver escalates the PR to you with
-the files to apply and the steps to do. Create an empty `factory/update.off` to
-turn automatic updates off; delete it to turn them back on. Commit it to turn
-them off for everyone.
+the files to apply and the steps to do. An update with no conflict, no `manual`
+file and no manual step is approved and merged with no human step. Create an
+empty `factory/update.off` to turn automatic updates off; delete it to turn
+them back on. Commit it to turn them off for everyone.
 
 **Writing a changelog entry.** This is for software-factory contributors. When
 a change needs a manual step in projects, add an entry at the top of

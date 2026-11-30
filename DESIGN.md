@@ -149,6 +149,16 @@ entry. Upstream's `CHANGELOG.md` lists those as manual steps. It is never
 shipped: `update` reads it from the fetched commit and prints the steps of the
 entries that are new since the base, and the approver escalates on them too.
 
+**A clean update merges with no human.** The owner trusts software-factory
+upstream fully: its changes were already built and reviewed by its own
+factory, so a clean update is not reviewed again downstream. An update is
+clean when it has no conflict, no `manual` file and no manual step, and the
+branch holds only the script's `Update factory to <short>` commit, with
+nothing in it the script didn't report. The approver approves a clean update
+even though it changes how the factory judges or measures itself. Conflicts,
+builder commits, `manual` files and manual steps still go to a human, because
+there the change is no longer exactly what upstream reviewed.
+
 **State is files, so runs resume.** Every fact the orchestrator needs is in
 `factory/jobs/`. If the session dies or compacts, a fresh `/factory run` reads
 the queue and resumes every job from its stage.
