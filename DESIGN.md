@@ -25,7 +25,7 @@ skim a job on the dashboard and read the detail only where it matters.
 | Spine | `factory/bin/job`, `gate`, `route` | Deterministic. `job` is the only writer of `job.json` and refuses illegal moves. |
 | Status line | `factory/bin/statusline` | Saves the 5-hour and weekly limit usage to `limits.json`, for the dashboard and `resume-at`. |
 | Resume time | `factory/bin/resume-at` | Reads `limits.json` and prints when to resume. The orchestrator books a one-shot `/factory run` in its own session at that time. |
-| Update | `factory/bin/update` | Merges a new software-factory version into the project on a `factory-update/<short-sha>` branch, using the files in `factory/manifest.txt` and the base commit in `factory/UPSTREAM`. Gate-protected files it prints as `manual` and leaves alone. It prints the manual steps of the new entries in upstream's `CHANGELOG.md`, which stays upstream and is read from the fetched commit. `--check` reads the base from `origin/<base_branch>` and files an update issue when upstream is newer and no open or matching closed one exists; it skips itself while `factory/update.off` exists, unless `--force`. Plain runs and `--pr` refuse to start when `HEAD` is behind `origin/<base_branch>`; `--pr` pushes the branch and opens a PR for it. |
+| Update | `factory/bin/update` | Merges a new software-factory version into the project on a `factory-update/<short-sha>` branch, using the files in `factory/manifest.txt` and the base commit in `factory/UPSTREAM`. Gate-protected files it prints as `manual` and leaves alone. For the new entries in upstream's `CHANGELOG.md`, which stays upstream and is read from the fetched commit, it applies the `### Applied steps` (`permissions.allow` entries, `.gitignore` lines) in its commit, adding only what is missing, and prints the manual steps. `--check` reads the base from `origin/<base_branch>` and files an update issue when upstream is newer and no open or matching closed one exists; it skips itself while `factory/update.off` exists, unless `--force`. Plain runs and `--pr` refuse to start when `HEAD` is behind `origin/<base_branch>`; `--pr` pushes the branch and opens a PR for it. |
 | Health | `factory/bin/health` | Adds up agent failures from each job's `agent-runs.json` and files across the last jobs, and flags the agent/model/failure-kind rows that repeat across jobs. A pattern with a merged fix (a merged job whose `issue.md` holds the pattern's `factory-pattern:` marker) counts only the runs after the fix job's `ended`; `--all` counts everything. The orchestrator prints it at the end of `/factory run`. Plain `health` is read-only; `propose` files a diagnosis's issue (in an install, with a note that the fix belongs upstream), `propose --upstream`, run only by a human, files a trimmed copy in software-factory, and `apply`, run only by a human, commits a diagnosis's local fix. |
 | Reviewer evals | `evals/` | Test cases from past reviewer misses, planted bugs and clean controls, plus `prepare` and `grade`, for measuring the reviewers. Run with `/factory eval reviewers`. Only in software-factory; not shipped. |
 | Checks | `factory/checks.sh` | The repo's test, lint, typecheck and build commands. The only repo-specific script. |
@@ -100,6 +100,10 @@ is judged by. It fails any branch that modifies or deletes a file under
 `protected_paths` (`config.json` merged with `config.local.json`), or adds,
 modifies or deletes one of the factory's own files, which the gate always
 protects: its checks, its metrics script, its config and `factory/local/`.
+One allowance: a branch that moves `factory/UPSTREAM` may append to
+`permissions.allow` in `.claude/settings.json` the entries that upstream's own
+`CHANGELOG.md` lists as applied steps for the new upstream commits, and nothing
+else (see "The factory files and builds its own update" below).
 Tests aren't protected, since features have to update them; the code reviewer
 fails any test that was weakened, skipped or special-cased to pass. The
 builder also has a `SubagentStop` hook that runs the checks before it finishes,
@@ -149,17 +153,35 @@ can't be an exception without giving branches a way around the gate. So
 `update` never writes them: each one upstream changed prints `manual <path>`,
 and a human applies it in a direct PR to the base branch. The approver
 escalates any update that lists a `manual` file, naming the files to apply.
-Some changes need a step no file merge can make, such as a new allowlist
-entry. Upstream's `CHANGELOG.md` lists those as manual steps. It is never
-shipped: `update` reads it from the fetched commit and prints the steps of the
-entries that are new since the base, and the approver escalates on them too.
+Some changes need a step no file merge can make. Upstream's `CHANGELOG.md`
+lists those. It is never shipped: `update` reads it from the fetched commit and
+acts on the entries that are new since the base. Their applied steps, a new
+`permissions.allow` entry or `.gitignore` line, are pure data, so `update`
+makes them in its own commit, adding only what is missing, and prints an
+`applied step` line for each. Every other step is a manual step: `update`
+prints it and the approver escalates on it.
+
+An applied `allow` step changes `.claude/settings.json`, which the gate guards,
+so the gate makes one narrow exception for it. It can't take the list of
+allowed entries from the branch: the builder can write any commit message,
+manifest or file there, including a `factory/UPSTREAM` that points at a commit
+it made itself. So the gate derives the list on its own. It fetches `main` from
+`upstream_url` (from the main checkout's config, which no branch can change),
+checks that the branch's new `factory/UPSTREAM` is on it, reads `CHANGELOG.md`
+from the old and new upstream commits in the object store, and parses it with
+the same `factory_changelog.py` that `update` uses. The branch's settings file
+may then differ only by those entries appended to `permissions.allow`, compared
+as parsed JSON that rejects duplicate keys. Anything else, or any failure to
+fetch or verify, fails the gate as before. Upstream changes to the shipped
+`.claude/settings.json` itself are still `manual`.
 
 **A clean update merges with no human.** The owner trusts software-factory
 upstream fully: its changes were already built and reviewed by its own
 factory, so a clean update is not reviewed again downstream. An update is
 clean when it has no conflict, no `manual` file and no manual step, and the
 branch holds only the script's `Update factory to <short>` commit, with
-nothing in it the script didn't report. The approver approves a clean update
+nothing in it the script didn't report. Applied steps don't make it unclean:
+the script made them, and the gate checked them against upstream. The approver approves a clean update
 even though it changes how the factory judges or measures itself. Conflicts,
 builder commits, `manual` files and manual steps still go to a human, because
 there the change is no longer exactly what upstream reviewed.
