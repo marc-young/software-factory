@@ -10,7 +10,7 @@ the upstream commits it fetches; for every entry that is new since the
 project's `factory/UPSTREAM`, it applies the applied steps in its commit and
 prints the manual steps. See "Writing a changelog entry" in INSTALL.md.
 
-## #PRNUM: Let a project's checks.sh choose its mode at the gate
+## #124: Let a project's checks.sh choose its mode at the gate
 
 A new optional key in `factory/config.local.json`, `gate_checks_mode`, sets how
 the gate and the merge gate run `factory/checks.sh`. The default, `"full"`,
