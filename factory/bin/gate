@@ -18,11 +18,31 @@ branch can't change how its own job is measured. Both are fnmatch patterns, wher
 matches `/`, matched case-insensitively on every platform: on a case-insensitive
 file system `factory/LOCAL/x.md` is `factory/local/x.md`. Adding other new files
 is fine.
+
+One allowance: factory/bin/update applies the `### Applied steps` of upstream's
+CHANGELOG.md, and an `allow` step adds an entry to permissions.allow in
+.claude/settings.json. A branch that moves factory/UPSTREAM may change that file
+(status M, or A when it is absent at the merge base) when the only change is
+appending entries that upstream's own CHANGELOG lists. The gate never takes the
+list from the branch: the builder can write any commit message, manifest or
+file, so the gate works it out itself. It fetches `main` from `upstream_url`
+(the main checkout's config, else UPSTREAM_URL, which equals update's), checks
+that the branch's new factory/UPSTREAM is a full sha on that history and the
+old one (at the merge base) resolves, and reads CHANGELOG.md from those two
+commits in the object store. The allowed entries are the `allow` values of the
+entries the new commit adds, parsed by factory_changelog.py as update parses
+them. Both versions of settings.json must be JSON objects without duplicate
+keys, the new permissions.allow must be the old one plus distinct allowed
+values, and the rest of the document must be equal (a `permissions` object or
+`allow` key created to hold the list excepted). Any failure, a git one
+included, means no allowance, and the hit names the reason. Branches that
+don't change factory/UPSTREAM fetch nothing and are judged as before.
 """
 
 import fnmatch
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -35,6 +55,7 @@ if os.name == "nt" and not sys.flags.utf8_mode:
     sys.exit(subprocess.run([sys.executable, *sys.argv]).returncode)
 
 sys.dont_write_bytecode = True  # no __pycache__ in factory/bin/
+import factory_changelog  # noqa: E402
 import factory_config  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[2]
@@ -45,6 +66,12 @@ CHECKS = FACTORY / "checks.sh"
 # "factory/local" itself: a branch could add it as a symlink to files it controls.
 FACTORY_FILES = [".claude/settings.json", "factory/checks.sh", "factory/config.json",
                  "factory/config.local.json", "factory/local", "factory/local/*", "factory/metrics.sh"]
+# Equals UPSTREAM_URL in factory/bin/update (tests/test_gate.py checks it).
+UPSTREAM_URL = "https://github.com/marc-young/software-factory.git"
+SETTINGS = ".claude/settings.json"
+UPSTREAM = "factory/UPSTREAM"
+CHANGELOG = "CHANGELOG.md"
+REGULAR = {"100644", "100755"}
 TAIL = 80
 
 
@@ -65,14 +92,141 @@ def matches(path, patterns):
     return any(fnmatch.fnmatchcase(path.casefold(), pattern.casefold()) for pattern in patterns)
 
 
+class Refused(Exception):
+    """Why .claude/settings.json gets no allowance."""
+
+
+def try_git(worktree, *args):
+    """git's stdout as bytes, or None if it fails. It never prompts for credentials."""
+    res = subprocess.run(["git", *args], cwd=worktree, capture_output=True,
+                         env=dict(os.environ, GIT_TERMINAL_PROMPT="0"))
+    return res.stdout if res.returncode == 0 else None
+
+
+def mode_at(worktree, rev, path):
+    out = try_git(worktree, "ls-tree", rev, "--", path)
+    return out.decode().split(" ", 1)[0] if out else None
+
+
+def text_at(worktree, rev, path, what):
+    """The UTF-8 text of `path` at `rev`, or None if it isn't there."""
+    out = try_git(worktree, "cat-file", "blob", f"{rev}:{path}")
+    try:
+        return out.decode("utf-8") if out is not None else None
+    except UnicodeDecodeError:
+        raise Refused(f"{what} is not UTF-8")
+
+
+def strict_json(text, what):
+    """`text` parsed as a JSON object, rejecting duplicate keys, so no reader can see a different document."""
+    def pairs(items):
+        if len({key for key, _ in items}) != len(items):
+            raise Refused(f"{what} has a duplicate key")
+        return dict(items)
+    try:
+        doc = json.loads(text, object_pairs_hook=pairs)
+    except ValueError:
+        raise Refused(f"{what} is not valid JSON")
+    if not isinstance(doc, dict):
+        raise Refused(f"{what} is not a JSON object")
+    return doc
+
+
+def allow_list(doc, what):
+    permissions = doc.get("permissions", {})
+    if not isinstance(permissions, dict):
+        raise Refused(f"permissions in {what} is not an object")
+    allow = permissions.get("allow", [])
+    if not isinstance(allow, list):
+        raise Refused(f"permissions.allow in {what} is not a list")
+    return allow
+
+
+def same(a, b):
+    """JSON equality: unlike ==, it tells true from 1 and 1 from 1.0."""
+    return json.dumps(a, sort_keys=True) == json.dumps(b, sort_keys=True)
+
+
+def settings_allowance(worktree, base_ref, status):
+    """(entries the branch appends to permissions.allow, upstream's new short sha) when that is its only change
+    to .claude/settings.json and upstream's CHANGELOG lists each entry as an applied step. Raises Refused if not."""
+    if status not in ("M", "A"):
+        raise Refused(f"status {status}")
+    merge_base = try_git(worktree, "merge-base", base_ref, "HEAD")
+    if merge_base is None:
+        raise Refused(f"no merge base with {base_ref}")
+    merge_base = merge_base.decode().strip()
+    old_mode, new_mode = mode_at(worktree, merge_base, SETTINGS), mode_at(worktree, "HEAD", SETTINGS)
+    if (status == "A") != (old_mode is None) or new_mode not in REGULAR or old_mode not in (None, new_mode):
+        raise Refused("not a plain edit of a regular file")
+    old = (text_at(worktree, merge_base, UPSTREAM, f"{UPSTREAM} at the merge base") or "").strip()
+    new = (text_at(worktree, "HEAD", UPSTREAM, f"{UPSTREAM} at HEAD") or "").strip()
+    if not re.fullmatch(r"[0-9a-fA-F]{7,40}", old):
+        raise Refused(f"{UPSTREAM} at the merge base is not a 7 to 40 character hex sha")
+    if not re.fullmatch(r"[0-9a-fA-F]{40}", new):
+        raise Refused(f"{UPSTREAM} at HEAD is not a full 40 character hex sha")
+    if try_git(worktree, "fetch", "-q", "--no-tags", CONFIG.get("upstream_url") or UPSTREAM_URL, "main") is None:
+        raise Refused("can't fetch main from upstream")
+    fetched = try_git(worktree, "rev-parse", "--verify", "-q", "FETCH_HEAD^{commit}")
+    if fetched is None or try_git(worktree, "merge-base", "--is-ancestor", new, fetched.decode().strip()) is None:
+        raise Refused(f"{UPSTREAM} {new[:7]} is not on upstream's main")
+    old_sha = try_git(worktree, "rev-parse", "--verify", "-q", f"{old}^{{commit}}")
+    if old_sha is None:
+        raise Refused(f"{UPSTREAM} {old} at the merge base is not a commit")
+    old_sha = old_sha.decode().strip()
+    if old_sha == new.lower():
+        raise Refused(f"{UPSTREAM} did not move")
+    entries = factory_changelog.new_entries(text_at(worktree, old_sha, CHANGELOG, f"upstream's {CHANGELOG}"),
+                                            text_at(worktree, new, CHANGELOG, f"upstream's {CHANGELOG}"))
+    try:
+        steps = factory_changelog.applied_steps(entries)
+    except factory_changelog.ChangelogError as e:
+        raise Refused(f"upstream's {CHANGELOG}: {e}")
+    allowed = {value for _, kind, value in steps if kind == "allow"}
+
+    old_doc = strict_json(text_at(worktree, merge_base, SETTINGS, "the old file"), "the old file") if old_mode else {}
+    new_doc = strict_json(text_at(worktree, "HEAD", SETTINGS, "the new file"), "the new file")
+    before, after = allow_list(old_doc, "the old file"), allow_list(new_doc, "the new file")
+    if not same(after[:len(before)], before):
+        raise Refused("existing permissions.allow entries changed")
+    tail = after[len(before):]
+    for i, value in enumerate(tail):
+        if not isinstance(value, str) or value not in allowed:
+            raise Refused(f"{json.dumps(value)} is not an applied step of upstream {new[:7]}")
+        if value in before or value in tail[:i]:
+            raise Refused(f"`{value}` is already in permissions.allow")
+    rest = json.loads(json.dumps(new_doc))
+    if "allow" in rest.get("permissions", {}):
+        rest["permissions"]["allow"] = before
+        if "allow" not in old_doc.get("permissions", {}):
+            del rest["permissions"]["allow"]  # created to hold the list
+            if "permissions" not in old_doc and not rest["permissions"]:
+                del rest["permissions"]
+    if not same(rest, old_doc):
+        raise Refused("changes more than permissions.allow")
+    return tail, new[:7]
+
+
 def protected_changes(worktree):
-    """FACTORY_FILES the branch touched at all, and existing protected_paths it modified or deleted."""
-    diff = git(worktree, "diff", "--name-status", f"origin/{CONFIG['base_branch']}...HEAD")
-    hits = []
-    for line in diff.splitlines():
-        status, *paths = line.split("\t")
+    """FACTORY_FILES the branch touched at all, and existing protected_paths it modified or deleted; and the
+    `allowed:` line when its .claude/settings.json change is only upstream's applied steps, else None."""
+    base_ref = f"origin/{CONFIG['base_branch']}"
+    diff = git(worktree, "diff", "--name-status", f"{base_ref}...HEAD")
+    rows = [(status, paths) for status, *paths in (line.split("\t") for line in diff.splitlines())]
+    moved = any(UPSTREAM in paths for _, paths in rows)
+    hits, allowed = [], None
+    for status, paths in rows:
         # Every path counts here, a rename's or copy's new path too: adding one is a change.
         factory = [p for p in paths if matches(p, FACTORY_FILES)]
+        if factory and moved and paths == [SETTINGS]:
+            try:
+                entries, short = settings_allowance(worktree, base_ref, status)
+            except Refused as e:
+                hits.append(f"{status[0]} {factory[0]} (not only upstream's applied steps: {e})")
+            else:
+                added = ", ".join(f"`{value}`" for value in entries) or "no entry"
+                allowed = f"allowed: {SETTINGS} adds {added} (applied steps from upstream {short})"
+            continue
         if factory:
             hits.append(f"{status[0]} {factory[0]}")
             continue
@@ -81,7 +235,7 @@ def protected_changes(worktree):
         old = paths[0]  # for renames and copies, the original path
         if matches(old, CONFIG["protected_paths"]):
             hits.append(f"{status[0]} {old}")
-    return hits
+    return hits, allowed
 
 
 def run_checks(worktree):
@@ -100,7 +254,7 @@ def gate(job_id, merge):
         die(f"{job_id} hasn't started a build round")
     round_dir = FACTORY / "jobs" / job_id / f"round-{job['round']}"
     commit = git(worktree, "rev-parse", "HEAD").strip()
-    protected = protected_changes(worktree)
+    protected, allowed = protected_changes(worktree)
     code, log, seconds = run_checks(worktree)
     verdict = "PASS" if code == 0 and not protected else "FAIL"
     name = "merge-checks" if merge else "checks"
@@ -108,14 +262,16 @@ def gate(job_id, merge):
     tail = "\n".join(log.rstrip().splitlines()[-TAIL:])
     summary = [
         f"checks.sh {'passed' if code == 0 else f'failed with exit {code}'} in {seconds}s",
-        f"Protected paths: {'changed: ' + ', '.join(protected) if protected else 'none changed'}",
+        f"Protected paths: {'changed: ' + ', '.join(protected) if protected else 'none changed'}"
+        + (f"; {SETTINGS} only adds upstream's applied steps" if allowed else ""),
         f"Commit {commit[:7]}" + (", synced with the latest main before merging" if merge else ""),
     ]
+    lines = [f"- {p}" for p in protected] + ([f"- {allowed}"] if allowed else [])
     (round_dir / f"{name}.md").write_text(
         f"GATE: {verdict}\nCOMMIT: {commit}\n\n"
         "## Summary\n" + "\n".join(f"- {s}" for s in summary) + "\n\n"
         "## Protected paths\n"
-        + ("\n".join(f"- {p}" for p in protected) if protected else "None changed.")
+        + ("\n".join(lines) if lines else "None changed.")
         + f"\n\n## checks.sh\nExit {code} in {seconds}s. Last {TAIL} lines of {name}.log:\n\n```\n{tail}\n```\n"
     )
     print(f"GATE: {verdict} ({job_id} round {job['round']}, checks.sh exit {code} in {seconds}s"
