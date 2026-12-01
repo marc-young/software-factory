@@ -3,4 +3,5 @@
 /factory/limits.json
 /factory/resume.off
 /factory/health/
+/factory/logs/
 __pycache__/

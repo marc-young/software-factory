@@ -39,6 +39,18 @@ duplicate under `## Overlaps` in the spec. The approver counts an update as
 clean only when that section holds only its `None:` line, and otherwise
 escalates so a human picks one mechanism.
 
+## #PRNUM: Run the factory unattended on a schedule
+
+New `factory/bin/unattended` runs one headless `claude -p "/factory run"` for
+an OS scheduler to start: it takes a lock so only one unattended run goes at a
+time, fast-forwards the base branch, and logs the run to `factory/logs/`.
+
+### Manual steps
+
+- Add `/factory/logs/` to `.gitignore`.
+- Optional: schedule the script, as "Running unattended on a schedule" in
+  INSTALL.md shows.
+
 ## #PRNUM: Make update --check read the base from origin and honour update.off
 
 `factory/bin/update --check` now reads `factory/UPSTREAM` from

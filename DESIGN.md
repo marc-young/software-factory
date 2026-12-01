@@ -52,13 +52,17 @@ The legal moves are in `TRANSITIONS` at the top of `factory/bin/job`.
 ## Decisions
 
 **Issues are the queue; you trigger the run.** `/factory run` drains every open
-`factory` issue. Nothing runs in GitHub Actions or on a schedule: the factory
-runs on your machine, on your Claude plan, when you start it. The one exception
-is the restart after a limit reset: while jobs are unfinished, the orchestrator
-keeps one one-shot `/factory run` booked in its own session for just after the
-next reset, and it fires only while that session is open. An issue can't
-start a Claude Code session by itself, and keeping it local means your
-worktrees, dev servers and dashboard are right there.
+`factory` issue. Nothing runs in GitHub Actions: the factory runs on your
+machine, on your Claude plan, when you start it. There are two exceptions. The
+first is the restart after a limit reset: while jobs are unfinished, the
+orchestrator keeps one one-shot `/factory run` booked in its own session for
+just after the next reset, and it fires only while that session is open. The
+second is optional: you can have your OS scheduler start
+`factory/bin/unattended`, for example hourly, which runs one headless
+`/factory run`. A booking made in that headless run dies with it, so the next
+scheduled start is what restarts it after a limit. An issue can't start a
+Claude Code session by itself, and keeping it local means your worktrees, dev
+servers and dashboard are right there.
 
 **One orchestrator for every job.** The session running `/factory run` starts up
 to `concurrency` jobs and spawns every agent as a background subagent. There
@@ -251,8 +255,8 @@ planted bug (a clean job's diff plus one hidden defect), or a control (a clean
 job's diff unchanged, which expects `PASS`). The controls catch a reviewer that
 asks for changes on everything: each `CHANGES` on one is a false alarm.
 `/factory eval reviewers` runs the reviewers on them and grades the result.
-The orchestrator spawns the reviewers, as for a job, because Claude Code has no
-headless sessions a script could start. Grading is keyword matching on the
+The orchestrator spawns the reviewers, so they run exactly as they do in a
+job. Grading is keyword matching on the
 saved review, with no LLM: it is cheap, repeatable, and a judge model would
 need its own evals. `evals/bin/prepare` puts each case in the system temp
 folder behind a fake main checkout, a copy of `factory/bin/` holding the eval
@@ -347,7 +351,14 @@ triages its own issues.
 - One PR per issue; at most `max_rounds` build rounds per job before a human
   is asked.
 - The restart after a limit happens in the orchestrator's own session, with
-  its permissions. There is no second, headless session.
+  its permissions. The only other way the factory starts without you is the
+  unattended runner, `factory/bin/unattended`: a script the OS scheduler
+  starts, which runs one headless `claude -p "/factory run"` with the same
+  `.claude/settings.json` allowlist and no permission skipping, so a command
+  outside the allowlist is refused. Its lock, `factory/logs/unattended.lock`,
+  keeps it to one unattended orchestrator per checkout; a lock whose process
+  is gone is stale and is replaced. The lock doesn't cover a `/factory run`
+  you start yourself.
 
 ## What changed from v1
 

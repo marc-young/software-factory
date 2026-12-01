@@ -16,6 +16,7 @@ factory/bin/gate
 factory/bin/route
 factory/bin/statusline
 factory/bin/resume-at
+factory/bin/unattended
 factory/bin/update
 factory/bin/health
 factory/bin/factory_config.py
