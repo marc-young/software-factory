@@ -112,9 +112,12 @@ won't show that change again. Apply each `manual` file by hand:
    upstream's by hand.
 
 **Automatic updates.** `factory/bin/update --check` only fetches upstream and
-compares it with `factory/UPSTREAM`. It changes no files and makes no branch.
-When upstream is newer, it files one "Update the factory from software-factory"
-issue labelled `factory`, unless one is already open. The issue lists the new
+compares it with `factory/UPSTREAM` as committed on `origin/<base_branch>`, not
+the working tree's copy, so a stale local checkout can't file an update that
+already merged. It changes no files and makes no branch. When upstream is
+newer, it files one "Update the factory from software-factory" issue labelled
+`factory`, unless one is already open or a closed one was already filed for the
+same upstream commit. The issue lists the new
 upstream commits, any `manual` files, and the changelog's manual steps under
 `## Manual steps`. `/factory run` runs the check once at the start, so the
 factory picks the issue up and builds it like any job: the builder runs
@@ -123,7 +126,11 @@ has a `manual` file or a manual step, the approver escalates the PR to you with
 the files to apply and the steps to do. An update with no conflict, no `manual`
 file and no manual step is approved and merged with no human step. Create an
 empty `factory/update.off` to turn automatic updates off; delete it to turn
-them back on. Commit it to turn them off for everyone.
+them back on. Commit it to turn them off for everyone. `update --check` itself
+honours it: it prints one line and exits without fetching anything.
+`update --check --force` runs the check anyway. Plain `factory/bin/update` and
+`--pr` ignore `update.off`, but refuse to start (exit 2) when `HEAD` is missing
+commits from `origin/<base_branch>`: pull first.
 
 **Writing a changelog entry.** This is for software-factory contributors. When
 a change needs a manual step in projects, add an entry at the top of

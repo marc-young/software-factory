@@ -7,6 +7,14 @@ This file is not shipped: `factory/bin/update` reads it from the upstream
 commits it fetches and prints the manual steps of every entry that is new since
 the project's `factory/UPSTREAM`. See "Writing a changelog entry" in INSTALL.md.
 
+## #PRNUM: Make update --check read the base from origin and honour update.off
+
+`factory/bin/update --check` now reads `factory/UPSTREAM` from
+`origin/<base_branch>`, skips a commit a closed update issue was already filed
+for, and skips itself while `factory/update.off` exists (`--force` overrides
+it). Plain `update` and `--pr` refuse to start when `HEAD` is behind
+`origin/<base_branch>`.
+
 ## #PRNUM: Make health skip runs from before a merged fix
 
 Plain `factory/bin/health` (and `--json`) now counts a pattern that has a
