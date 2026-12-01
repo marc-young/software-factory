@@ -10,14 +10,14 @@ the upstream commits it fetches; for every entry that is new since the
 project's `factory/UPSTREAM`, it applies the applied steps in its commit and
 prints the manual steps. See "Writing a changelog entry" in INSTALL.md.
 
-## #PRNUM: Escalate paid-API, build-settings and decision-record changes
+## #119: Escalate paid-API, build-settings and decision-record changes
 
 The approver now escalates a change to prompts sent to a paid API or to how
 often such an API is called, a change to build settings (toolchain or version
 pins, compiler, analyzer or warning settings, linter rules), and an edit to an
 existing decision record. A clean factory update is exempt from these triggers.
 
-## #PRNUM: Catch fixes that game the measure in code review
+## #118: Catch fixes that game the measure in code review
 
 The code reviewer now checks that a change which makes a method, its parameter
 list, its nesting or its branch count smaller removed the cause, not just the
@@ -27,7 +27,7 @@ behaviour changes or weakened tests in the name of a cleanup, and new
 suppressions or loosened linter config. It also judges any reason `build.md`
 gives for leaving a finding unfixed.
 
-## #PRNUM: Let the builder run a fast mode of checks.sh
+## #117: Let the builder run a fast mode of checks.sh
 
 `factory/checks.sh` now gets `FACTORY_CHECKS`: `fast` when the builder and its
 Stop hook run it, and `full` when the gate, the merge gate and the reruns run
@@ -35,14 +35,14 @@ it. In fast mode a script may skip its slowest checks; the gate still runs the
 full suite. Supporting it is optional: a `checks.sh` that ignores the variable
 runs everything, as before.
 
-## #PRNUM: Never make a check pass by silencing it
+## #115: Never make a check pass by silencing it
 
 The builder no longer makes a check pass by adding an inline suppression or by
 loosening a linter, analyzer, type checker or formatter config. It fixes the
 cause, or writes a BLOCKED build.md naming the check and the finding, so the
 job goes to a human.
 
-## #PRNUM: Apply changelog steps in update and let the gate accept them
+## #110: Apply changelog steps in update and let the gate accept them
 
 A changelog entry can now list `### Applied steps`: ``- allow `<entry>` `` adds
 an entry to `permissions.allow` in `.claude/settings.json`, and
@@ -63,7 +63,7 @@ update as clean. The steps of #34, #62 and #63 are now applied steps.
   PR to the base branch: the `update` that runs this update predates applied
   steps, so it skips those of #34, #62 and #63.
 
-## #PRNUM: Check update issues for overlap with project mechanisms
+## #109: Check update issues for overlap with project mechanisms
 
 On an update issue, the spec-writer now compares the features in upstream's
 new `CHANGELOG.md` entries with the project's own files and lists any
@@ -71,7 +71,7 @@ duplicate under `## Overlaps` in the spec. The approver counts an update as
 clean only when that section holds only its `None:` line, and otherwise
 escalates so a human picks one mechanism.
 
-## #PRNUM: Run the factory unattended on a schedule
+## #108: Run the factory unattended on a schedule
 
 New `factory/bin/unattended` runs one headless `claude -p "/factory run"` for
 an OS scheduler to start: it takes a lock so only one unattended run goes at a
@@ -83,7 +83,7 @@ time, fast-forwards the base branch, and logs the run to `factory/logs/`.
 - Optional: schedule the script, as "Running unattended on a schedule" in
   INSTALL.md shows.
 
-## #PRNUM: Rerun failing tests in the gate before failing a round
+## #107: Rerun failing tests in the gate before failing a round
 
 The gate now gives `factory/checks.sh` a file in `FACTORY_FAILED_TESTS` for the
 names of its failing tests. With the optional, project-owned
@@ -91,7 +91,7 @@ names of its failing tests. With the optional, project-owned
 when they all pass, marking `checks.md` with a `FLAKY:` header; the Factory
 metrics group counts `flaky passes`. Without `rerun.sh`, nothing changes.
 
-## #PRNUM: Make update --check read the base from origin and honour update.off
+## #106: Make update --check read the base from origin and honour update.off
 
 `factory/bin/update --check` now reads `factory/UPSTREAM` from
 `origin/<base_branch>`, skips a commit a closed update issue was already filed
@@ -99,21 +99,21 @@ for, and skips itself while `factory/update.off` exists (`--force` overrides
 it). Plain `update` and `--pr` refuse to start when `HEAD` is behind
 `origin/<base_branch>`.
 
-## #PRNUM: Keep the newest limit figures when several sessions are open
+## #105: Keep the newest limit figures when several sessions are open
 
 `factory/bin/statusline` now merges each session's figures into
 `factory/limits.json` instead of overwriting it, keeping the newest figure for
 each window, so an idle session's old figures no longer replace current ones
 on the dashboard and in `resume-at`.
 
-## #PRNUM: Make health skip runs from before a merged fix
+## #104: Make health skip runs from before a merged fix
 
 Plain `factory/bin/health` (and `--json`) now counts a pattern that has a
 merged fix, a job whose `issue.md` holds its `factory-pattern:` marker, only
 from the runs after that fix job ended, so fixed patterns stop being flagged;
 `health --all` gives the raw counts.
 
-## #PRNUM: Approve clean factory updates without a human
+## #97: Approve clean factory updates without a human
 
 The approver now approves a clean update (no conflict, no builder commit, no
 `manual` file, no manual step), even though the update changes how the factory
