@@ -110,7 +110,9 @@ class UpdateTest(unittest.TestCase):
         return self.up.commit()
 
     def install(self, sha, autocrlf="false", upstream_file=True, newline="\n"):
-        """A project holding the upstream's files at `sha` (no shared history), plus a README."""
+        """A project holding the upstream's files at `sha` (no shared history), plus a README.
+
+        Its `main` is pushed to a local bare repo, its origin."""
         self.proj = Repo(self.tmp / "project", autocrlf)
         self.up.git("checkout", "-q", sha)
         for f in self.up.git("ls-files").splitlines():
@@ -125,6 +127,10 @@ class UpdateTest(unittest.TestCase):
         if upstream_file:
             self.proj.write("factory/UPSTREAM", sha + "\n")
         self.proj.commit("install")
+        self.bare = self.tmp / "origin.git"
+        subprocess.run(["git", "init", "-q", "--bare", str(self.bare)], check=True, capture_output=True)
+        self.proj.git("remote", "add", "origin", str(self.bare))
+        self.proj.git("push", "-q", "origin", "main")
 
     def update(self, *args):
         return subprocess.run([sys.executable, str(self.proj.path / "factory" / "bin" / "update"),
@@ -394,13 +400,14 @@ class UpdateTest(unittest.TestCase):
         self.assertIn("updated factory/tool", res.stdout.splitlines())
         self.assertTrue(self.proj.git("ls-files", "-s", "factory/tool").startswith("100755 "))
 
-    def check(self, open_issues=()):
+    def check(self, open_issues=(), closed_issues=()):
         """Run `update --check` with a FACTORY_GH stub. Returns (result, [{args, stdin}] for each gh call)."""
-        return self.with_gh(open_issues, "--check")
+        return self.with_gh(open_issues, "--check", closed_issues=closed_issues)
 
-    def with_gh(self, open_issues, *args, url=None):
+    def with_gh(self, open_issues, *args, url=None, closed_issues=()):
         """Run `update *args --from <url, default: the upstream's path>` with a FACTORY_GH stub.
 
+        `issue list --state closed` answers `closed_issues`, any other state `open_issues`.
         Returns (result, [{args, stdin}] for each gh call)."""
         calls = self.tmp / "gh-calls.jsonl"
         script = self.tmp / "gh.py"
@@ -410,7 +417,9 @@ class UpdateTest(unittest.TestCase):
             f"with open({str(calls)!r}, 'a', encoding='utf-8') as f:\n"
             "    stdin = sys.stdin.read() if '--body-file' in args else ''\n"
             "    f.write(json.dumps({'args': args, 'stdin': stdin}) + '\\n')\n"
-            "if args[:2] == ['issue', 'list']:\n"
+            "if args[:2] == ['issue', 'list'] and args[args.index('--state') + 1] == 'closed':\n"
+            f"    print(json.dumps({list(closed_issues)!r}))\n"
+            "elif args[:2] == ['issue', 'list']:\n"
             f"    print(json.dumps({list(open_issues)!r}))\n"
             "elif args[:2] == ['issue', 'create']:\n"
             "    print('https://github.com/o/r/issues/99')\n"
@@ -463,9 +472,11 @@ class UpdateTest(unittest.TestCase):
         self.assertIn("`factory/config.json`: manual", body)
         self.assertIn("running `factory/bin/update`", body)
         listing = [c for c in calls if c["args"][:2] == ["issue", "list"]]
-        self.assertEqual(len(listing), 1)
+        self.assertEqual(len(listing), 2)
         for arg in ("--label", "factory", "--state", "open", "number,title"):
             self.assertIn(arg, listing[0]["args"])
+        for arg in ("--label", "factory", "--state", "closed", "number,title,body"):
+            self.assertIn(arg, listing[1]["args"])
 
     def test_check_no_manual_files(self):
         self.base_and_new({"factory/a.md": "a\n"}, {"factory/a.md": "a2\n"})
@@ -664,11 +675,8 @@ class UpdateTest(unittest.TestCase):
         self.assertFalse([c for c in calls if c["args"][:2] == ["issue", "create"]])
 
     def origin(self):
-        """A local bare repo as the project's origin."""
-        bare = self.tmp / "origin.git"
-        subprocess.run(["git", "init", "-q", "--bare", str(bare)], check=True, capture_output=True)
-        self.proj.git("remote", "add", "origin", str(bare))
-        return bare
+        """The project's origin, the local bare repo `install()` made."""
+        return self.bare
 
     def origin_refs(self, bare):
         return subprocess.run(["git", "for-each-ref", "--format=%(refname) %(objectname)"], cwd=bare,
@@ -677,11 +685,12 @@ class UpdateTest(unittest.TestCase):
     def test_pr_pushes_and_opens_pr(self):
         new = self.changelog_update(CHANGELOG_BASE, CHANGELOG_NEW)
         bare = self.origin()
+        before = self.origin_refs(bare)
         res, calls = self.with_gh((), "--pr")
         self.assertEqual(res.returncode, 0, res.stderr)
         branch = f"factory-update/{new[:7]}"
         head = self.proj.git("rev-parse", "HEAD").strip()
-        self.assertEqual(self.origin_refs(bare), [f"refs/heads/{branch} {head}"])
+        self.assertEqual(self.origin_refs(bare), [f"refs/heads/{branch} {head}", *before])
         self.assertEqual(len(calls), 1)
         self.assertEqual(calls[0]["args"], ["pr", "create", "--base", "main", "--head", branch,
                                             "--title", f"Update factory to {new[:7]}", "--body-file", "-"])
@@ -701,10 +710,11 @@ class UpdateTest(unittest.TestCase):
         self.proj.commit()
         new = self.upstream({"factory/d.md": LINES.replace("line 2", "upstream 2")})
         bare = self.origin()
+        before = self.origin_refs(bare)
         res, calls = self.with_gh((), "--pr")
         self.assertEqual(res.returncode, 1, res.stderr)
         self.assertIn("conflict factory/d.md", res.stdout.splitlines())
-        self.assertEqual(len(self.origin_refs(bare)), 1)
+        self.assertEqual(len(self.origin_refs(bare)), len(before) + 1)
         self.assertEqual(calls[0]["args"][:2], ["pr", "create"])
         self.assertIn("## Conflicts\n", calls[0]["stdin"])
         self.assertIn("- `factory/d.md`", calls[0]["stdin"])
@@ -733,10 +743,127 @@ class UpdateTest(unittest.TestCase):
     def test_no_pr_pushes_nothing(self):
         self.changelog_update(CHANGELOG_BASE, CHANGELOG_NEW)
         bare = self.origin()
+        before = self.origin_refs(bare)
         res, calls = self.with_gh(())
         self.assertEqual(res.returncode, 0, res.stderr)
-        self.assertEqual(self.origin_refs(bare), [])
+        self.assertEqual(self.origin_refs(bare), before)
         self.assertEqual(calls, [])
+
+    def push_and_drop(self, files):
+        """Commit `files` in the project, push it to origin's main, then drop it locally: HEAD is behind origin."""
+        for path, text in files.items():
+            self.proj.write(path, text)
+        self.proj.commit("on origin")
+        self.proj.git("push", "-q", "origin", "main")
+        self.proj.git("reset", "-q", "--hard", "HEAD~1")
+
+    def creates(self, calls):
+        return [c for c in calls if c["args"][:2] == ["issue", "create"]]
+
+    def test_check_stale_local_base_reads_origin(self):
+        base, new = self.base_and_new({"factory/a.md": "a\n"}, {"factory/a.md": "a2\n"})
+        self.push_and_drop({"factory/UPSTREAM": new + "\n"})
+        self.assertEqual(self.proj.read("factory/UPSTREAM"), base + "\n")
+        res, calls = self.check()
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual(res.stdout, f"already up to date at {new[:7]}\n")
+        self.assertEqual(self.creates(calls), [])
+
+    def test_check_ignores_working_tree_upstream(self):
+        base, new = self.base_and_new({"factory/a.md": "a\n"}, {"factory/a.md": "a2\n"})
+        self.proj.write("factory/UPSTREAM", new + "\n")
+        self.proj.commit("local only")
+        res, calls = self.check()
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertNotIn("already up to date", res.stdout)
+        self.assertEqual(len(self.creates(calls)), 1)
+        self.assertIn(f"- Base: {base[:7]}\n", calls[-1]["stdin"])
+
+    def test_check_no_upstream_on_origin(self):
+        base = self.upstream({"factory/a.md": "a\n"}, MANIFEST + "factory/a.md\n")
+        self.install(base, upstream_file=False)
+        self.upstream({"factory/a.md": "a2\n"})
+        self.proj.write("factory/UPSTREAM", base + "\n")
+        res, calls = self.check()
+        self.assertEqual(res.returncode, 2, res.stderr)
+        self.assertIn("factory/UPSTREAM is missing or empty on origin/main; pass --base", res.stderr)
+        self.assertEqual(calls, [])
+
+    def test_check_update_off_skips(self):
+        self.base_and_new({"factory/a.md": "a\n"}, {"factory/a.md": "a2\n"})
+        self.proj.write("factory/update.off", "")
+        res, calls = self.check()
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual(len(res.stdout.splitlines()), 1)
+        self.assertIn("factory/update.off", res.stdout)
+        self.assertEqual(calls, [])
+        self.assertFalse((self.proj.path / ".git" / "FETCH_HEAD").exists())
+
+    def test_check_force_overrides_update_off(self):
+        self.base_and_new({"factory/a.md": "a\n"}, {"factory/a.md": "a2\n"})
+        self.proj.write("factory/update.off", "")
+        res, calls = self.with_gh((), "--check", "--force")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual(len(self.creates(calls)), 1)
+        self.assertIn("https://github.com/o/r/issues/99", res.stdout)
+
+    def test_force_without_check_refused(self):
+        self.base_and_new({"factory/a.md": "a\n"}, {"factory/a.md": "a2\n"})
+        before = self.snapshot()
+        res, calls = self.with_gh((), "--force")
+        self.assertEqual(res.returncode, 2, res.stderr)
+        self.assertEqual(res.stderr.splitlines(), ["update: --force only applies to --check"])
+        self.assertEqual(calls, [])
+        self.assertEqual(self.snapshot(), before)
+        self.assertFalse((self.proj.path / ".git" / "FETCH_HEAD").exists())
+
+    def test_check_closed_issue_for_same_commit(self):
+        base, new = self.base_and_new({"factory/a.md": "a\n"}, {"factory/a.md": "a2\n"})
+        body = f"intro\n\n- Base: {base[:7]}\n- New: {new[:7]}\n"
+        res, calls = self.check(closed_issues=[{"number": 5, "title": "Update the factory from software-factory",
+                                                "body": body}])
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual(res.stdout.splitlines(), [
+            f"upstream {new[:7]} is newer than {base[:7]}; closed issue #5 was already filed for it"])
+        self.assertEqual(self.creates(calls), [])
+        closed = [c for c in calls if c["args"][:2] == ["issue", "list"] and "closed" in c["args"]]
+        self.assertEqual(len(closed), 1)
+        self.assertIn("number,title,body", closed[0]["args"])
+
+    def test_check_closed_issue_for_other_commit_files(self):
+        self.base_and_new({"factory/a.md": "a\n"}, {"factory/a.md": "a2\n"})
+        res, calls = self.check(closed_issues=[{"number": 5, "title": "Update the factory from software-factory",
+                                                "body": "- New: 0000000\n"}])
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual(len(self.creates(calls)), 1)
+
+    def test_behind_origin_refused(self):
+        self.base_and_new({"factory/a.md": "a\n"}, {"factory/a.md": "a2\n"})
+        self.push_and_drop({"README.md": "newer\n"})
+        before = self.snapshot()
+        res = self.update()
+        self.assertEqual(res.returncode, 2, res.stderr)
+        self.assertEqual(res.stderr.splitlines(), ["update: HEAD is missing commits from origin/main; pull it first"])
+        self.assertFalse([b for b in self.branches() if b.startswith("factory-update/")])
+        self.assertEqual(self.snapshot(), before)
+
+    def test_ahead_of_origin_proceeds(self):
+        _, new = self.base_and_new({"factory/a.md": "a\n"}, {"factory/a.md": "a2\n"})
+        self.proj.write("README.md", "ahead\n")
+        self.proj.commit("local")
+        res = self.update()
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertIn("updated factory/a.md", res.stdout.splitlines())
+        self.assert_clean_on(new[:7])
+
+    def test_no_origin_refused(self):
+        self.base_and_new({"factory/a.md": "a\n"}, {"factory/a.md": "a2\n"})
+        self.proj.git("remote", "remove", "origin")
+        before = self.branches()
+        res = self.update()
+        self.assertEqual(res.returncode, 2, res.stderr)
+        self.assertIn("`git fetch -q --no-tags origin main` failed", res.stderr)
+        self.assertEqual(self.branches(), before)
 
     def test_protected_list_mirrors_gate(self):
         def constant(path, name):
