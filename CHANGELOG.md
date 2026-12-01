@@ -10,6 +10,16 @@ the upstream commits it fetches; for every entry that is new since the
 project's `factory/UPSTREAM`, it applies the applied steps in its commit and
 prints the manual steps. See "Writing a changelog entry" in INSTALL.md.
 
+## #PRNUM: Catch fixes that game the measure in code review
+
+The code reviewer now checks that a change which makes a method, its parameter
+list, its nesting or its branch count smaller removed the cause, not just the
+number. It asks for changes on helpers that mean nothing on their own,
+conditions merged only to cut branches, parameter types named after the method,
+behaviour changes or weakened tests in the name of a cleanup, and new
+suppressions or loosened linter config. It also judges any reason `build.md`
+gives for leaving a finding unfixed.
+
 ## #PRNUM: Let the builder run a fast mode of checks.sh
 
 `factory/checks.sh` now gets `FACTORY_CHECKS`: `fast` when the builder and its
