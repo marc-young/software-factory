@@ -117,7 +117,12 @@ as a nudge; the gate is still what decides. The builder and its hook run
 checks, and the gate, the merge gate and the reruns always run it with
 `FACTORY_CHECKS=full`. Otherwise a slow suite runs twice a round, once for the
 builder and once for the gate, and the builder's long run can trip the agent's
-no-progress watchdog.
+no-progress watchdog. A project can set `gate_checks_mode: "auto"` in
+`config.local.json`: the gate and the merge gate then run `checks.sh` with
+`FACTORY_CHECKS` unset, so the project's own rule picks the mode (skipping a
+slow suite when the branch can't affect it, for example). Reruns stay `full`
+and the hook `fast`. `checks.sh` stays a factory file read from the main
+checkout, so a branch still can't change how it is judged.
 
 **Metrics are the project's, shown without meaning.** A project can add an
 optional `factory/metrics.sh` that reports numbers per job, such as how often a

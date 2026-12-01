@@ -10,6 +10,14 @@ the upstream commits it fetches; for every entry that is new since the
 project's `factory/UPSTREAM`, it applies the applied steps in its commit and
 prints the manual steps. See "Writing a changelog entry" in INSTALL.md.
 
+## #PRNUM: Let a project's checks.sh choose its mode at the gate
+
+A new optional key in `factory/config.local.json`, `gate_checks_mode`, sets how
+the gate and the merge gate run `factory/checks.sh`. The default, `"full"`,
+keeps today's behaviour: `FACTORY_CHECKS=full`. With `"auto"`, the gate removes
+`FACTORY_CHECKS`, so the project's `checks.sh` picks its own mode. Reruns still
+get `full` and the builder's hook `fast`. Any other value makes the gate exit 2.
+
 ## #119: Escalate paid-API, build-settings and decision-record changes
 
 The approver now escalates a change to prompts sent to a paid API or to how
