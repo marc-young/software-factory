@@ -10,6 +10,13 @@ the upstream commits it fetches; for every entry that is new since the
 project's `factory/UPSTREAM`, it applies the applied steps in its commit and
 prints the manual steps. See "Writing a changelog entry" in INSTALL.md.
 
+## #PRNUM: Never make a check pass by silencing it
+
+The builder no longer makes a check pass by adding an inline suppression or by
+loosening a linter, analyzer, type checker or formatter config. It fixes the
+cause, or writes a BLOCKED build.md naming the check and the finding, so the
+job goes to a human.
+
 ## #PRNUM: Apply changelog steps in update and let the gate accept them
 
 A changelog entry can now list `### Applied steps`: ``- allow `<entry>` `` adds

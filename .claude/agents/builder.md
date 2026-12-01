@@ -84,6 +84,14 @@ conflicts on update issues too.
   do. If the spec
   can't be met without changing a protected file, write a BLOCKED build.md
   that says which file and why.
+- Never make a check pass by silencing it. Don't add an inline suppression,
+  such as `// eslint-disable`, `# noqa`, `#pragma warning disable`,
+  `[SuppressMessage]`, `NoWarn` or `@ts-ignore`. Don't change a linter's,
+  analyzer's, type checker's or formatter's configuration to turn a rule off,
+  lower its severity or exclude files from it. Fix the cause instead. If the
+  cause can't be fixed within the spec's scope, write a BLOCKED build.md that
+  names the check, the finding and why under `## Blocked`. Don't hand back a
+  READY build you know will fail the gate.
 
 ## Update issues
 
@@ -110,9 +118,10 @@ On one, do this in the worktree:
 ## Test
 
 Run `bash <main checkout>/factory/checks.sh` from the worktree
-(`cd <worktree> && bash <main checkout>/factory/checks.sh`). It must pass:
-the gate runs exactly this after you finish, and reviewers only start once it
-passes.
+(`cd <worktree> && bash <main checkout>/factory/checks.sh`). It must pass
+without silencing any check: the gate runs exactly this after you finish, and
+reviewers only start once it passes. When it can't pass that way, the build is
+BLOCKED (see the silencing rule under Build).
 
 Then verify every acceptance criterion and record the evidence in build.md: the
 command you ran and its result, or what the page showed.
