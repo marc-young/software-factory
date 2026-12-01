@@ -206,6 +206,13 @@ It must be non-interactive, must not rewrite files (no `--fix`, no
   `checks.sh` with `fast`; the gate, the merge gate and the reruns always use
   `full`. The variable is unset outside the factory, so with `set -u` read it as
   `${FACTORY_CHECKS:-full}`.
+- A project can set `gate_checks_mode` to `"auto"` in `config.local.json` so
+  the gate and the merge gate leave the mode to `checks.sh`: the variable is
+  then unset there, and the script decides with its own rule (for example,
+  skipping an end-to-end suite when the branch changes no file it covers).
+  Reruns stay `full` and the hook `fast`. The project owns the risk of that
+  skip rule: if it misses a path, a branch can skip tests that would have
+  failed, and the gate passes it.
 - Supporting `fast` is optional: a script that ignores the variable runs
   everything, which is always correct. In fast mode, skip only the slowest
   checks (an end-to-end suite, for example), and keep lint, build and the bulk
@@ -297,6 +304,11 @@ if there is at least one:
 - `concurrency`: only if the user asks.
 - `merge_gate`: `"always"` re-runs the gate before every merge; the default,
   `"changed"`, re-runs it only when syncing with the base changed the branch.
+- `gate_checks_mode`: the default, `"full"`, runs `checks.sh` at the gate and
+  the merge gate with `FACTORY_CHECKS=full`; `"auto"` removes `FACTORY_CHECKS`
+  there, so `checks.sh` picks its own mode. Any other value makes the gate exit
+  2. With `"auto"`, a skip rule that misses a path lets a branch skip tests
+  that would have failed; the project owns that risk.
 
 ```json
 {

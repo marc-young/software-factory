@@ -392,6 +392,67 @@ class GateRerunTest(FactoryTreeTest):
         self.assertIn("The gate will reject this build.", res.stderr)
         self.assertEqual(self.seen_mode(), ["fast"])
 
+    # gate_checks_mode "auto": the gate and the merge gate remove FACTORY_CHECKS; --hook and reruns keep theirs.
+    def unset_mode_checks(self):
+        self.env["FACTORY_CHECKS"] = "fast"
+        self.script("checks.sh", f'echo "${{FACTORY_CHECKS-unset}}" > "{self.tmp_path("mode")}"; exit 0\n')
+
+    def test_auto_gate_leaves_mode_unset(self):
+        self.write_local_config({"gate_checks_mode": "auto"})
+        self.unset_mode_checks()
+        res = self.gate()
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertEqual(self.seen_mode(), ["unset"])
+
+    def test_auto_merge_gate_leaves_mode_unset(self):
+        self.write_local_config({"gate_checks_mode": "auto"})
+        self.unset_mode_checks()
+        res = self.gate("--merge")
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertEqual(self.seen_mode(), ["unset"])
+
+    def test_auto_hook_runs_fast_checks(self):
+        self.write_local_config({"gate_checks_mode": "auto"})
+        res = self.hook("exit 0")
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertEqual(self.seen_mode(), ["fast"])
+
+    def test_auto_rerun_runs_full_checks(self):
+        self.write_local_config({"gate_checks_mode": "auto"})
+        self.env["FACTORY_CHECKS"] = "fast"
+        self.script("checks.sh", NAMES_T1)
+        self.script("rerun.sh", f'echo "$FACTORY_CHECKS" >> "{self.tmp_path("mode")}"; exit 0\n')
+        res = self.gate()
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertEqual(self.seen_mode(), ["full"])
+
+    def test_explicit_full_gate_runs_full_checks(self):
+        self.write_local_config({"gate_checks_mode": "full"})
+        self.unset_mode_checks()
+        res = self.gate()
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertEqual(self.seen_mode(), ["full"])
+
+    def assert_bad_mode(self, res):
+        self.assertEqual(res.returncode, 2, res.stdout + res.stderr)
+        for word in ("gate_checks_mode", "full", "auto"):
+            self.assertIn(word, res.stderr)
+        self.assertFalse((self.repo / "mode").exists())
+
+    def test_invalid_mode_fails_the_gate(self):
+        for value in ("fast", "Auto", 1, None, ["auto"], {"mode": "auto"}):
+            with self.subTest(value=value):
+                self.write_local_config({"gate_checks_mode": value})
+                self.unset_mode_checks()
+                self.assert_bad_mode(self.gate())
+                self.assert_bad_mode(self.gate("--merge"))
+
+    def test_invalid_mode_fails_the_hook(self):
+        for value in ("fast", 1):
+            with self.subTest(value=value):
+                self.write_local_config({"gate_checks_mode": value})
+                self.assert_bad_mode(self.hook("exit 0"))
+
 
 if __name__ == "__main__":
     unittest.main()
