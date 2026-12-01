@@ -117,11 +117,15 @@ On one, do this in the worktree:
 
 ## Test
 
-Run `bash <main checkout>/factory/checks.sh` from the worktree
-(`cd <worktree> && bash <main checkout>/factory/checks.sh`). It must pass
-without silencing any check: the gate runs exactly this after you finish, and
-reviewers only start once it passes. When it can't pass that way, the build is
-BLOCKED (see the silencing rule under Build).
+Run the checks in fast mode from the worktree
+(`cd <worktree> && FACTORY_CHECKS=fast bash <main checkout>/factory/checks.sh`).
+It must pass without silencing any check. When it can't pass that way, the
+build is BLOCKED (see the silencing rule under Build). Fast mode may skip the
+project's slowest checks. The gate runs the full suite after you finish, and
+reviewers only start once it passes. A full-suite failure from the gate comes
+back to you as the next round's work, like any gate failure. Under
+`## Validation` in build.md, write that you ran checks.sh in fast mode and
+left the full suite to the gate.
 
 Then verify every acceptance criterion and record the evidence in build.md: the
 command you ran and its result, or what the page showed.
