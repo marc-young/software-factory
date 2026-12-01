@@ -7,6 +7,14 @@ This file is not shipped: `factory/bin/update` reads it from the upstream
 commits it fetches and prints the manual steps of every entry that is new since
 the project's `factory/UPSTREAM`. See "Writing a changelog entry" in INSTALL.md.
 
+## #PRNUM: Rerun failing tests in the gate before failing a round
+
+The gate now gives `factory/checks.sh` a file in `FACTORY_FAILED_TESTS` for the
+names of its failing tests. With the optional, project-owned
+`factory/rerun.sh`, it reruns those tests up to 2 times and passes the round
+when they all pass, marking `checks.md` with a `FLAKY:` header; the Factory
+metrics group counts `flaky passes`. Without `rerun.sh`, nothing changes.
+
 ## #PRNUM: Make health skip runs from before a merged fix
 
 Plain `factory/bin/health` (and `--json`) now counts a pattern that has a
