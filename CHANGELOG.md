@@ -7,6 +7,14 @@ This file is not shipped: `factory/bin/update` reads it from the upstream
 commits it fetches and prints the manual steps of every entry that is new since
 the project's `factory/UPSTREAM`. See "Writing a changelog entry" in INSTALL.md.
 
+## #PRNUM: Check update issues for overlap with project mechanisms
+
+On an update issue, the spec-writer now compares the features in upstream's
+new `CHANGELOG.md` entries with the project's own files and lists any
+duplicate under `## Overlaps` in the spec. The approver counts an update as
+clean only when that section holds only its `None:` line, and otherwise
+escalates so a human picks one mechanism.
+
 ## #PRNUM: Make update --check read the base from origin and honour update.off
 
 `factory/bin/update --check` now reads `factory/UPSTREAM` from
