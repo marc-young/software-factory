@@ -192,7 +192,12 @@ and feedback files it adds a built-in "Factory" metrics group after the
 project's: `no-result`, `recovered`, `abnormal ends`, `changes asked`,
 `verdict mismatch`, `denials`, `tool errors`, `looked at nothing` (ux/ui
 reviews whose `LOOKED AT` starts with `nothing`), `gate fails` (rounds whose
-`checks.md` says `GATE: FAIL`, of all gated rounds) and `escapes`. An escape is
+`checks.md` says `GATE: FAIL`, of all gated rounds), `flaky passes` and
+`escapes`. A flaky pass is a gate file (`checks.md` or `merge-checks.md`) with
+a `FLAKY:` header: when `checks.sh` names its failing tests in
+`FACTORY_FAILED_TESTS`, the gate reruns them up to 2 times through the
+project's optional `factory/rerun.sh`, and passes when they all pass on a
+rerun; the breakdown names each flaky test. An escape is
 a `feedback-*.md` file: the user had to step in after the job escalated.
 `factory/bin/health` adds these per-job counts up across the last `window`
 jobs, per agent/model and kind, and flags a row with at least `min_count`

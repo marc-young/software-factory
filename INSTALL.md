@@ -64,7 +64,7 @@ file: an update overwrites them.
   the agents in `.claude/agents/`, `factory/config.json`, `factory/bin/*`,
   `factory/dashboard.html` and `factory/manifest.txt`, the list of them.
 - **Project-owned** (an update never touches them): `factory/checks.sh`,
-  `factory/metrics.sh` (optional), `factory/local/`,
+  `factory/metrics.sh` (optional), `factory/rerun.sh` (optional), `factory/local/`,
   `factory/config.local.json` and `factory/UPSTREAM`.
   `factory/UPSTREAM` records the software-factory commit the shipped files came
   from. Never edit it by hand: `factory/bin/update` writes it.
@@ -162,6 +162,36 @@ It must be non-interactive, must not rewrite files (no `--fix`, no
 `--update-snapshots`), and must exit non-zero on any failure. Keep
 `set -euo pipefail`.
 
+**`factory/rerun.sh`** (optional). Reruns failing tests before the gate fails a
+round, so one flaky test doesn't cost a build round. Without the file, the gate
+never reruns anything.
+
+- The gate gives `factory/checks.sh` the path of an empty file in
+  `FACTORY_FAILED_TESTS`. The variable is unset outside the gate, so with
+  `set -u` read it as `${FACTORY_FAILED_TESTS:-}`. Save the path in a local
+  variable and `unset FACTORY_FAILED_TESTS` before running project code, so
+  the branch's tests can't write to it.
+- `checks.sh` writes the names of its failing tests there, one per line, and
+  still exits non-zero. It names tests only when every other step it runs
+  (lint, build, the rest of the suite) ran and passed: the gate trusts a
+  non-empty list to mean "only these tests failed".
+- When `checks.sh` fails, no protected path changed and it named 1 to 20 tests,
+  the gate runs `bash factory/rerun.sh <test>...` in the job's worktree, from
+  the main checkout, with each name as its own argument. More than 20 names
+  aren't rerun.
+- `rerun.sh` gets its own empty `FACTORY_FAILED_TESTS` file. It writes the
+  tests that still fail there and exits non-zero; exit 0 with nothing written
+  means all passed. A failing exit that names none of its tests counts as all
+  of them still failing.
+- The gate tries at most 2 times, each time with only the tests still failing.
+  When every test passes on a rerun, the gate passes: `checks.md` keeps
+  `GATE: PASS` on line 1 and adds `FLAKY: ["<test>", ...]` (a JSON array) on
+  line 3. Whenever it reran, or skipped for too many names, `checks.md` gets a
+  `## Reruns` section with each test's first failure and outcome, and
+  `checks.log` gets each rerun's output.
+- The gate protects `factory/rerun.sh`, so add it in a direct PR to the base
+  branch.
+
 **`factory/metrics.sh`** (optional). Per-job metrics for the dashboard, for
 example how often a tool the checks run caught something. Without the file, jobs
 have no metrics. `factory/bin/job` runs it on every `job sync` (and inside every
@@ -231,7 +261,8 @@ replaces the shipped value whole. So `"ports": { "base": 6100 }` keeps the
 shipped `step`, and a local `protected_paths` lists only the project's extra
 paths. The gate always protects the factory's own files
 (`.claude/settings.json`, `factory/checks.sh`, `factory/config.json`,
-`factory/config.local.json`, `factory/local/*` and `factory/metrics.sh`)
+`factory/config.local.json`, `factory/local/*`, `factory/metrics.sh` and
+`factory/rerun.sh`)
 whatever the list says, and
 fails a job that even adds one, because `factory/config.local.json` and
 `factory/local/` change the factory just by existing. Only a human creates or
