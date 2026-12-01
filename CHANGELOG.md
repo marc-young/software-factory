@@ -82,6 +82,13 @@ for, and skips itself while `factory/update.off` exists (`--force` overrides
 it). Plain `update` and `--pr` refuse to start when `HEAD` is behind
 `origin/<base_branch>`.
 
+## #PRNUM: Keep the newest limit figures when several sessions are open
+
+`factory/bin/statusline` now merges each session's figures into
+`factory/limits.json` instead of overwriting it, keeping the newest figure for
+each window, so an idle session's old figures no longer replace current ones
+on the dashboard and in `resume-at`.
+
 ## #PRNUM: Make health skip runs from before a merged fix
 
 Plain `factory/bin/health` (and `--json`) now counts a pattern that has a
