@@ -26,7 +26,7 @@ skim a job on the dashboard and read the detail only where it matters.
 | Status line | `factory/bin/statusline` | Saves the 5-hour and weekly limit usage to `limits.json`, for the dashboard and `resume-at`. |
 | Resume time | `factory/bin/resume-at` | Reads `limits.json` and prints when to resume. The orchestrator books a one-shot `/factory run` in its own session at that time. |
 | Update | `factory/bin/update` | Merges a new software-factory version into the project on a `factory-update/<short-sha>` branch, using the files in `factory/manifest.txt` and the base commit in `factory/UPSTREAM`. Gate-protected files it prints as `manual` and leaves alone. It prints the manual steps of the new entries in upstream's `CHANGELOG.md`, which stays upstream and is read from the fetched commit. `--check` files an update issue when upstream is newer; `--pr` pushes the branch and opens a PR for it. |
-| Health | `factory/bin/health` | Adds up agent failures from each job's `agent-runs.json` and files across the last jobs, and flags the agent/model/failure-kind rows that repeat across jobs; the orchestrator prints it at the end of `/factory run`. Plain `health` is read-only; `propose` files a diagnosis's issue (in an install, with a note that the fix belongs upstream), `propose --upstream`, run only by a human, files a trimmed copy in software-factory, and `apply`, run only by a human, commits a diagnosis's local fix. |
+| Health | `factory/bin/health` | Adds up agent failures from each job's `agent-runs.json` and files across the last jobs, and flags the agent/model/failure-kind rows that repeat across jobs. A pattern with a merged fix (a merged job whose `issue.md` holds the pattern's `factory-pattern:` marker) counts only the runs after the fix job's `ended`; `--all` counts everything. The orchestrator prints it at the end of `/factory run`. Plain `health` is read-only; `propose` files a diagnosis's issue (in an install, with a note that the fix belongs upstream), `propose --upstream`, run only by a human, files a trimmed copy in software-factory, and `apply`, run only by a human, commits a diagnosis's local fix. |
 | Reviewer evals | `evals/` | Test cases from past reviewer misses, planted bugs and clean controls, plus `prepare` and `grade`, for measuring the reviewers. Run with `/factory eval reviewers`. Only in software-factory; not shipped. |
 | Checks | `factory/checks.sh` | The repo's test, lint, typecheck and build commands. The only repo-specific script. |
 | Exit | the PR | Every job ends as a PR that closes its issue. Merging it is the approval. |
@@ -192,7 +192,12 @@ a `feedback-*.md` file: the user had to step in after the job escalated.
 `factory/bin/health` adds these per-job counts up across the last `window`
 jobs, per agent/model and kind, and flags a row with at least `min_count`
 failures in at least `min_jobs` jobs. The thresholds come from the optional
-`health` config block (`window`, `min_count`, `min_jobs`; defaults 30, 3, 2). The name `Factory` is reserved, so `metrics.sh` can't
+`health` config block (`window`, `min_count`, `min_jobs`; defaults 30, 3, 2).
+A pattern with a merged fix, a merged job (in the window or not) whose
+`issue.md` holds the pattern's `factory-pattern:` marker, counts only the runs,
+gate rounds and jobs that started after the latest such fix job's `ended`, so a
+fixed pattern is flagged again only when it repeats after the fix; `--json`
+names the fix in `fixed_at` and `fix_job`, and `--all` gives the raw counts. The name `Factory` is reserved, so `metrics.sh` can't
 print it. The required-file rule decides a no-result: a run that handed back
 met it when, before its first hand-back, it made a successful `Write` or
 `Edit` of its required file (a reviewer: a successful `factory/bin/job review`

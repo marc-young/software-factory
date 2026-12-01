@@ -95,9 +95,10 @@ class HealthTest(FactoryTreeTest):
         rows = {(r["who"], r["kind"]): r for r in out["rows"]}
         self.assertEqual(rows[("reviewer-code/sonnet", "no-result")],
                          {"who": "reviewer-code/sonnet", "kind": "no-result", "runs": 37, "failures": 6,
-                          "rate": 0.162, "jobs": ["007", "013", "015", "017", "019"], "flagged": True})
+                          "rate": 0.162, "jobs": ["007", "013", "015", "017", "019"], "flagged": True,
+                          "fixed_at": None, "fix_job": None})
         self.assertEqual(list(rows[("reviewer-code/sonnet", "no-result")]),
-                         ["who", "kind", "runs", "failures", "rate", "jobs", "flagged"])
+                         ["who", "kind", "runs", "failures", "rate", "jobs", "flagged", "fixed_at", "fix_job"])
         self.assertFalse(rows[("reviewer-code/sonnet", "abnormal-end")]["flagged"])
         self.assertEqual(rows[("job/-", "escapes")]["runs"], 7)
         self.assertEqual([(r["who"], r["kind"]) for r in out["rows"]],
@@ -159,7 +160,146 @@ class HealthTest(FactoryTreeTest):
             self.assertIn(f"PATTERN  reviewer-ux/sonnet  {kind}  3/3 runs  3 jobs  001,002,003\n", out)
 
 
-ISSUE_BODY = "## Problem\nReviewers miss their file.\n\n## Fix\nRetry in factory/bin/job."
+NO_RESULT = "reviewer-code/sonnet no-result"
+BEFORE = "PATTERN  reviewer-code/sonnet  no-result  3/6 runs  3 jobs  001,002,003\n"
+
+
+class FixedPatternTest(FactoryTreeTest):
+    """Plain health counts a pattern with a merged fix only after the fix job's ended."""
+    write_runs, write_file, health = HealthTest.write_runs, HealthTest.write_file, HealthTest.health
+
+    def write_fix(self, job_id, stage="merged", ended="2026-01-01T00:30:00Z", pattern=NO_RESULT, issue=True):
+        d = self.jobs / job_id
+        d.mkdir(exist_ok=True)
+        (d / "job.json").write_text(json.dumps({"id": job_id, "stage": stage, "ended": ended}) + "\n",
+                                    encoding="utf-8")
+        if issue:
+            marker = f"> <!-- factory-pattern: {pattern} -->\n" if pattern else ""
+            self.write_file(job_id, "issue.md", f"# Issue #50: Fix it\n\nOpened by @someone.\n\n## Body\n\n"
+                                                f"> Do the thing.\n> \n{marker}")
+
+    def failing_jobs(self, job_ids, first):
+        """One failed and one good no-result run in each job, at minutes first, first + 1, ..."""
+        n = first
+        for job_id in job_ids:
+            self.write_runs(job_id, [run(n, file_first_try=False), run(n + 1)])
+            n += 2
+
+    def test_fixed_pattern_is_ok(self):
+        self.failing_jobs(["001-a", "002-b", "003-c"], 1)
+        self.write_fix("010-fix")
+        self.assertEqual(self.health(), "HEALTH: OK\n")
+        self.assertEqual(self.health("--all"), BEFORE)
+
+    def test_repeat_after_fix(self):
+        self.failing_jobs(["001-a", "002-b", "003-c"], 1)
+        self.write_fix("010-fix")
+        self.failing_jobs(["004-d", "005-e", "006-f"], 41)
+        self.assertEqual(self.health(), "PATTERN  reviewer-code/sonnet  no-result  3/6 runs  3 jobs  004,005,006\n")
+        self.assertEqual(self.health("--all"),
+                         "PATTERN  reviewer-code/sonnet  no-result  6/12 runs  6 jobs  001,002,003,004,005,006\n")
+
+    def test_later_fix_wins(self):
+        self.failing_jobs(["001-a", "002-b", "003-c"], 1)
+        self.failing_jobs(["004-d", "005-e", "006-f"], 41)  # fails at 41, 43 and 45
+        self.write_fix("008-late", ended="2026-01-01T00:43:00Z")
+        self.write_fix("010-early", ended="2026-01-01T00:30:00Z")
+        rows = {(r["who"], r["kind"]): r for r in json.loads(self.health("--json"))["rows"]}
+        row = rows[("reviewer-code/sonnet", "no-result")]
+        self.assertEqual((row["runs"], row["failures"], row["jobs"]), (3, 1, ["006"]))  # 00:30 would give 6, 3
+        self.assertEqual((row["fixed_at"], row["fix_job"]), ("2026-01-01T00:43:00Z", "008-late"))
+        self.write_fix("009-tie", ended="2026-01-01T00:43:00Z")  # same ended: the later job id wins
+        rows = {(r["who"], r["kind"]): r for r in json.loads(self.health("--json"))["rows"]}
+        self.assertEqual(rows[("reviewer-code/sonnet", "no-result")]["fix_job"], "009-tie")
+
+    def test_non_fixes_filter_nothing(self):
+        self.failing_jobs(["001-a", "002-b", "003-c"], 1)
+        cases = {"no marker": {"pattern": None},
+                 "another pattern": {"pattern": "reviewer-code/sonnet abnormal-end"},
+                 "rejected": {"stage": "rejected"},
+                 "building": {"stage": "building"}}
+        for name, fields in cases.items():
+            with self.subTest(case=name):
+                self.write_fix("010-fix", **fields)
+                self.assertEqual(self.health(), BEFORE)
+                self.assertEqual(self.health(), self.health("--all"))
+
+    def test_bad_fix_files(self):
+        self.failing_jobs(["001-a", "002-b", "003-c"], 1)
+        cases = {"bad ended": lambda: self.write_fix("010-fix", ended="yesterday"),
+                 "no ended": lambda: self.write_fix("010-fix", ended=None),
+                 "no issue.md": lambda: self.write_fix("010-fix", issue=False),
+                 "bad job.json": lambda: self.write_file("010-fix", "job.json", "{not json"),
+                 "job.json not an object": lambda: self.write_file("010-fix", "job.json", "[]")}
+        for name, write in cases.items():
+            with self.subTest(case=name):
+                if (self.jobs / "010-fix").is_dir():
+                    for p in (self.jobs / "010-fix").iterdir():
+                        p.unlink()
+                write()
+                self.assertEqual(self.health(), BEFORE)
+
+    def test_json_fields(self):
+        self.failing_jobs(["001-a", "002-b", "003-c"], 1)
+        self.write_fix("010-fix")
+        self.failing_jobs(["004-d", "005-e", "006-f"], 41)
+        out = json.loads(self.health("--json"))
+        self.assertEqual(list(out), ["window", "min_count", "min_jobs", "jobs", "rows", "transcripts_dir"])
+        self.assertEqual(out["jobs"], ["001-a", "002-b", "003-c", "004-d", "005-e", "006-f"])
+        for r in out["rows"]:
+            self.assertEqual(list(r), ["who", "kind", "runs", "failures", "rate", "jobs", "flagged", "fixed_at",
+                                       "fix_job"])
+            fixed = (r["who"], r["kind"]) == ("reviewer-code/sonnet", "no-result")
+            self.assertEqual((r["fixed_at"], r["fix_job"]),
+                             ("2026-01-01T00:30:00Z", "010-fix") if fixed else (None, None))
+        rows = {(r["who"], r["kind"]): r for r in out["rows"]}
+        self.assertEqual(rows[("reviewer-code/sonnet", "abnormal-end")]["runs"], 12)  # not fixed: every run
+        self.assertEqual(rows[("reviewer-code/sonnet", "no-result")]["runs"], 6)
+        out = json.loads(self.health("--json", "--all"))
+        self.assertTrue(all(r["fixed_at"] is None and r["fix_job"] is None for r in out["rows"]))
+        self.assertEqual({(r["who"], r["kind"]): r for r in out["rows"]}[("reviewer-code/sonnet", "no-result")]
+                         ["runs"], 12)
+
+    def test_fix_outside_window(self):
+        self.write_runs("000-fix", [])
+        self.write_fix("000-fix")
+        self.failing_jobs(["001-a", "002-b", "003-c"], 1)
+        self.failing_jobs(["004-d", "005-e", "006-f"], 41)
+        self.assertEqual(json.loads(self.health("--last", "3", "--json"))["jobs"], ["004-d", "005-e", "006-f"])
+        self.assertEqual(self.health("--last", "3"),
+                         "PATTERN  reviewer-code/sonnet  no-result  3/6 runs  3 jobs  004,005,006\n")
+        self.write_fix("000-fix", ended="2026-01-01T00:50:00Z")
+        self.assertEqual(self.health("--last", "3"), "HEALTH: OK\n")
+        self.assertEqual(self.health("--last", "3", "--all"),
+                         "PATTERN  reviewer-code/sonnet  no-result  3/6 runs  3 jobs  004,005,006\n")
+
+    def test_fixed_gate_fail(self):
+        for k, job_id in enumerate(["001-a", "002-b", "003-c"]):
+            # Round 1's latest builder run starts before the fix, round 2's after it.
+            self.write_runs(job_id, [run(k + 1, agent="builder", model="claude-opus-5-5", round=1),
+                                     run(k + 4, agent="builder", model="claude-opus-5-5", round=1),
+                                     run(k + 41, agent="builder", model="claude-opus-5-5", round=2)])
+            self.write_file(job_id, "round-1/checks.md", "GATE: FAIL\n")
+            self.write_file(job_id, "round-2/checks.md", "GATE: FAIL\n")
+        self.write_fix("010-fix", pattern="builder/opus gate-fail")
+        self.assertEqual(self.health(), "PATTERN  builder/opus  gate-fail  3/3 runs  3 jobs  001,002,003\n")
+        self.assertEqual(self.health("--all"), "PATTERN  builder/opus  gate-fail  6/6 runs  3 jobs  001,002,003\n")
+
+    def test_fixed_escapes(self):
+        for k, job_id in enumerate(["001-a", "002-b", "003-c", "004-d", "005-e", "006-f", "007-g"]):
+            # All runs start after the fix; only job.json's started decides.
+            self.write_runs(job_id, [run(50 + k)])
+            started = "2026-01-01T00:01:00Z" if k < 3 else "2026-01-01T00:40:00Z"
+            self.write_file(job_id, "job.json", json.dumps({"id": job_id, "stage": "done", "started": started}))
+            if k != 6:
+                self.write_file(job_id, "feedback-1.md", "More please.\n")
+        self.write_fix("010-fix", pattern="job/- escapes")
+        self.assertEqual(self.health(), "PATTERN  job/-  escapes  3/4 runs  3 jobs  004,005,006\n")
+        self.assertEqual(self.health("--all"),
+                         "PATTERN  job/-  escapes  6/7 runs  6 jobs  001,002,003,004,005,006\n")
+
+
+ISSUE_BODY ="## Problem\nReviewers miss their file.\n\n## Fix\nRetry in factory/bin/job."
 SECTIONS = {
     "Summary": "- Reviewers miss their file.",
     "Evidence": "- `x/subagents/agent-a001.jsonl`: \"no file\"",
