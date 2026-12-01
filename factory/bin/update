@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Merge a new software-factory version into this project, on a new branch.
 
-Usage: update [--ref REF] [--from URL] [--base SHA] [--check | --pr]
+Usage: update [--ref REF] [--from URL] [--base SHA] [--check [--force] | --pr]
 
-Run it from a clean tree. It fetches REF (default `main`) from URL (default:
+Run it from a clean tree whose HEAD has every commit of origin/<base_branch>
+(`base_branch` in the factory config); it fetches that branch from origin and
+refuses to start, exit 2, when HEAD is missing any of them. It fetches REF (default `main`) from URL (default:
 `upstream_url` in the factory config, else UPSTREAM_URL below), creates the
 branch factory-update/<short-sha> from HEAD and updates every file in the new
 factory/manifest.txt there:
@@ -38,12 +40,15 @@ request from it to the branch it started on, through `gh`. The body lists the
 upstream commits, the manual files, the manual steps and any conflicts. A
 conflicted update still opens the PR, and exits 1.
 
-With --check, it only fetches upstream and compares it with the base. If
-upstream is newer and no open issue with the queue label is titled "Update the
-factory from software-factory", it files one through `gh`, with the same
-sections as a --pr body. FACTORY_GH, a Python script, runs in place of `gh`
-when set. --check never creates branches or changes files, and needs no clean
-tree.
+With --check, it only fetches upstream and compares it with the base, which it
+reads from factory/UPSTREAM on origin/<base_branch>, never from the working tree
+(--base still wins). If upstream is newer, no open issue with the queue label is
+titled "Update the factory from software-factory", and no closed one with that
+title has the line `- New: <new short sha>`, it files one through `gh`, with the
+same sections as a --pr body. FACTORY_GH, a Python script, runs in place of `gh`
+when set. When factory/update.off exists, --check prints one line and exits 0
+without fetching anything; --force runs it anyway. --check never creates
+branches or changes files, and needs no clean tree.
 """
 
 import argparse
@@ -70,6 +75,7 @@ REPO = FACTORY.parent
 MANIFEST = "factory/manifest.txt"
 UPSTREAM = "factory/UPSTREAM"
 CHANGELOG = "CHANGELOG.md"
+UPDATE_OFF = "factory/update.off"
 # Never written by an update. Compared case-folded, like factory/bin/gate's paths.
 PROJECT_OWNED = {"factory/checks.sh", "factory/config.local.json", UPSTREAM.casefold(), "factory/local",
                  "factory/metrics.sh"}
@@ -127,6 +133,15 @@ def gh(*args, input=None):
 def commit_sha(rev):
     out = git("rev-parse", "--verify", "-q", f"{rev}^{{commit}}", check=False)
     return out.decode().strip() if out else None
+
+
+def fetch_origin(config):
+    """Fetch the base branch from origin; its commit sha, read before another fetch overwrites FETCH_HEAD."""
+    git("fetch", "-q", "--no-tags", "origin", config["base_branch"])
+    sha = commit_sha("FETCH_HEAD")
+    if not sha:
+        die(f"origin/{config['base_branch']} is not a commit")
+    return sha
 
 
 def tree(rev):
@@ -293,6 +308,13 @@ def check(url, ref, base, new):
         if issue["title"] == ISSUE_TITLE:
             print(f"upstream {new[:7]} is newer than {base[:7]}; issue #{issue['number']} is already open")
             return 0
+    closed = json.loads(gh("issue", "list", "--label", label, "--state", "closed", "--limit", "500",
+                           "--json", "number,title,body"))
+    for issue in closed:
+        if issue["title"] == ISSUE_TITLE and f"- New: {new[:7]}" in (issue.get("body") or "").splitlines():
+            print(f"upstream {new[:7]} is newer than {base[:7]}; closed issue #{issue['number']} was already "
+                  "filed for it")
+            return 0
     body = report(f"`factory/bin/update --check` found a newer software-factory: `{ref}` from {public_url(url)}",
                   base, new, manual_paths(base, new), manual_steps(base, new))
     body += ["", "The factory builds this issue by running `factory/bin/update`.", ""]
@@ -314,10 +336,13 @@ def main(argv):
     mode = ap.add_mutually_exclusive_group()
     mode.add_argument("--check", action="store_true",
                       help=f"only compare upstream with the base; if it is newer, file a \"{ISSUE_TITLE}\" issue "
-                      "unless one is open. Changes no files and needs no clean tree")
+                      "unless one is open or a closed one names the same new commit. Reads the base from "
+                      "factory/UPSTREAM on origin/<base_branch>, and skips itself when factory/update.off exists. "
+                      "Changes no files and needs no clean tree")
     mode.add_argument("--pr", action="store_true",
                       help="after the commit, push factory-update/<short-sha> to origin and open a PR from it to "
                       "the current branch through gh, listing the manual files, manual steps and conflicts")
+    ap.add_argument("--force", action="store_true", help="run --check even when factory/update.off exists")
     args = ap.parse_args(argv)
 
     for name, value in (("--ref", args.ref), ("--from", args.url), ("--base", args.base)):
@@ -325,21 +350,41 @@ def main(argv):
             die(f"{name} must not start with '-'")
     if ":" in args.ref:
         die("--ref must be a branch or tag name, not a refspec")
+    if args.force and not args.check:
+        die("--force only applies to --check")
+    if args.check and not args.force and (REPO / UPDATE_OFF).exists():
+        print(f"update --check skipped: {UPDATE_OFF} exists; --force runs it anyway")
+        return 0
     if not args.check and git("status", "--porcelain").strip():
         die("the working tree has changes; commit or stash them first")
     start = git("branch", "--show-current").decode().strip() if args.pr else None
     if args.pr and not start:
         die("--pr needs a checked-out branch to open the PR against, not a detached HEAD")
+    config = factory_config.load(FACTORY)
+    origin_base = f"origin/{config['base_branch']}"
     base_rev = args.base
-    if base_rev is None:
+    from_origin = base_rev is None and args.check
+    if from_origin:
+        # Read the base from origin, so a stale local checkout can't file an update that already merged.
+        out = git("show", f"{fetch_origin(config)}:{UPSTREAM}", check=False)
+        base_rev = out.decode("utf-8", errors="replace").strip() if out else ""
+        if not base_rev:
+            die(f"{UPSTREAM} is missing or empty on {origin_base}; pass --base <sha> with the commit this install "
+                "came from")
+    elif base_rev is None:
         upstream_file = REPO / UPSTREAM
         base_rev = upstream_file.read_text(encoding="utf-8").strip() if upstream_file.is_file() else ""
         if not base_rev:
             die(f"{UPSTREAM} is missing or empty; pass --base <sha> with the commit this install came from")
     if not re.fullmatch(r"[0-9a-fA-F]{7,40}", base_rev):
-        source = "--base must be" if args.base is not None else f"{UPSTREAM} must hold"
+        source = ("--base must be" if args.base is not None else
+                  f"{UPSTREAM} on {origin_base} must hold" if from_origin else f"{UPSTREAM} must hold")
         die(f"{source} a 7 to 40 character hex commit SHA")
-    url = args.url or factory_config.load(FACTORY).get("upstream_url") or UPSTREAM_URL
+    if not args.check:
+        origin_head = fetch_origin(config)
+        if git("merge-base", "--is-ancestor", origin_head, "HEAD", check=False) is None:
+            die(f"HEAD is missing commits from {origin_base}; pull it first")
+    url = args.url or config.get("upstream_url") or UPSTREAM_URL
 
     git("fetch", "-q", "--no-tags", url, args.ref)
     new = commit_sha("FETCH_HEAD")

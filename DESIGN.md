@@ -25,7 +25,7 @@ skim a job on the dashboard and read the detail only where it matters.
 | Spine | `factory/bin/job`, `gate`, `route` | Deterministic. `job` is the only writer of `job.json` and refuses illegal moves. |
 | Status line | `factory/bin/statusline` | Saves the 5-hour and weekly limit usage to `limits.json`, for the dashboard and `resume-at`. |
 | Resume time | `factory/bin/resume-at` | Reads `limits.json` and prints when to resume. The orchestrator books a one-shot `/factory run` in its own session at that time. |
-| Update | `factory/bin/update` | Merges a new software-factory version into the project on a `factory-update/<short-sha>` branch, using the files in `factory/manifest.txt` and the base commit in `factory/UPSTREAM`. Gate-protected files it prints as `manual` and leaves alone. It prints the manual steps of the new entries in upstream's `CHANGELOG.md`, which stays upstream and is read from the fetched commit. `--check` files an update issue when upstream is newer; `--pr` pushes the branch and opens a PR for it. |
+| Update | `factory/bin/update` | Merges a new software-factory version into the project on a `factory-update/<short-sha>` branch, using the files in `factory/manifest.txt` and the base commit in `factory/UPSTREAM`. Gate-protected files it prints as `manual` and leaves alone. It prints the manual steps of the new entries in upstream's `CHANGELOG.md`, which stays upstream and is read from the fetched commit. `--check` reads the base from `origin/<base_branch>` and files an update issue when upstream is newer and no open or matching closed one exists; it skips itself while `factory/update.off` exists, unless `--force`. Plain runs and `--pr` refuse to start when `HEAD` is behind `origin/<base_branch>`; `--pr` pushes the branch and opens a PR for it. |
 | Health | `factory/bin/health` | Adds up agent failures from each job's `agent-runs.json` and files across the last jobs, and flags the agent/model/failure-kind rows that repeat across jobs. A pattern with a merged fix (a merged job whose `issue.md` holds the pattern's `factory-pattern:` marker) counts only the runs after the fix job's `ended`; `--all` counts everything. The orchestrator prints it at the end of `/factory run`. Plain `health` is read-only; `propose` files a diagnosis's issue (in an install, with a note that the fix belongs upstream), `propose --upstream`, run only by a human, files a trimmed copy in software-factory, and `apply`, run only by a human, commits a diagnosis's local fix. |
 | Reviewer evals | `evals/` | Test cases from past reviewer misses, planted bugs and clean controls, plus `prepare` and `grade`, for measuring the reviewers. Run with `/factory eval reviewers`. Only in software-factory; not shipped. |
 | Checks | `factory/checks.sh` | The repo's test, lint, typecheck and build commands. The only repo-specific script. |
@@ -136,7 +136,12 @@ reason goes on the issue, its PR closes, and the job moves to Done.
 
 **The factory files and builds its own update, except what the gate guards.**
 `/factory run` runs `factory/bin/update --check` once at the start, unless
-`factory/update.off` exists. When upstream is newer, it files an update issue
+`factory/update.off` exists; the script checks `update.off` too, so a run from
+anywhere else honours it (`--force` overrides it). The check reads the base
+from `origin/<base_branch>`, not the working tree, and skips a commit a closed
+update issue was already filed for, so a stale checkout can't file a duplicate;
+plain `update` refuses to start from a `HEAD` behind `origin/<base_branch>`.
+When upstream is newer, it files an update issue
 labelled `factory`, and the factory builds it like any other job: the builder
 runs `factory/bin/update` and resolves its conflicts. The gate fails any branch
 that changes `.claude/settings.json` or `factory/config.json`, and an update
