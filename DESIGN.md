@@ -178,11 +178,14 @@ fetch or verify, fails the gate as before. Upstream changes to the shipped
 **A clean update merges with no human.** The owner trusts software-factory
 upstream fully: its changes were already built and reviewed by its own
 factory, so a clean update is not reviewed again downstream. An update is
-clean when it has no conflict, no `manual` file and no manual step, and the
-branch holds only the script's `Update factory to <short>` commit, with
-nothing in it the script didn't report. Applied steps don't make it unclean:
-the script made them, and the gate checked them against upstream. The approver approves a clean update
-even though it changes how the factory judges or measures itself. Conflicts,
+clean when it has no conflict, no `manual` file, no manual step and no
+overlap, and the branch holds only the script's `Update factory to <short>`
+commit, with nothing in it the script didn't report. An overlap is a feature
+the update adds, from upstream's new `CHANGELOG.md` entries, that duplicates a
+mechanism the project already built for itself; the spec-writer lists them in
+the update spec. The files don't conflict, but the two mechanisms would
+compete, so a human picks one. The approver approves a clean update even
+though it changes how the factory judges or measures itself. Conflicts,
 builder commits, `manual` files and manual steps still go to a human, because
 there the change is no longer exactly what upstream reviewed.
 
@@ -214,7 +217,12 @@ and feedback files it adds a built-in "Factory" metrics group after the
 project's: `no-result`, `recovered`, `abnormal ends`, `changes asked`,
 `verdict mismatch`, `denials`, `tool errors`, `looked at nothing` (ux/ui
 reviews whose `LOOKED AT` starts with `nothing`), `gate fails` (rounds whose
-`checks.md` says `GATE: FAIL`, of all gated rounds) and `escapes`. An escape is
+`checks.md` says `GATE: FAIL`, of all gated rounds), `flaky passes` and
+`escapes`. A flaky pass is a gate file (`checks.md` or `merge-checks.md`) with
+a `FLAKY:` header: when `checks.sh` names its failing tests in
+`FACTORY_FAILED_TESTS`, the gate reruns them up to 2 times through the
+project's optional `factory/rerun.sh`, and passes when they all pass on a
+rerun; the breakdown names each flaky test. An escape is
 a `feedback-*.md` file: the user had to step in after the job escalated.
 `factory/bin/health` adds these per-job counts up across the last `window`
 jobs, per agent/model and kind, and flags a row with at least `min_count`

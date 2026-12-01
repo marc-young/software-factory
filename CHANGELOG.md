@@ -31,6 +31,14 @@ update as clean. The steps of #34, #62 and #63 are now applied steps.
   PR to the base branch: the `update` that runs this update predates applied
   steps, so it skips those of #34, #62 and #63.
 
+## #PRNUM: Check update issues for overlap with project mechanisms
+
+On an update issue, the spec-writer now compares the features in upstream's
+new `CHANGELOG.md` entries with the project's own files and lists any
+duplicate under `## Overlaps` in the spec. The approver counts an update as
+clean only when that section holds only its `None:` line, and otherwise
+escalates so a human picks one mechanism.
+
 ## #PRNUM: Make update --check read the base from origin and honour update.off
 
 `factory/bin/update --check` now reads `factory/UPSTREAM` from

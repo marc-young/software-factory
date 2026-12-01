@@ -413,7 +413,7 @@ class AgentRunsTest(FactoryTreeTest):
         self.assertEqual(self.factory_group(job), {"name": "Factory", "metrics": {
             "no-result": [0, 1], "recovered": [0, 0], "abnormal ends": 0,
             "changes asked": [0, 0], "verdict mismatch": 0, "denials": 0, "tool errors": 0,
-            "looked at nothing": 0, "gate fails": [0, 0], "escapes": 0,
+            "looked at nothing": 0, "gate fails": [0, 0], "flaky passes": 0, "escapes": 0,
         }, "card": ["no-result"]})
 
     def test_reviewer_saves_review_after_resume(self):
@@ -570,6 +570,28 @@ class AgentRunsTest(FactoryTreeTest):
         group = self.factory_group(self.sync())
         self.assertEqual(group["metrics"]["gate fails"], [1, 2])
         self.assertEqual(group["metrics"]["escapes"], 1)
+
+    def test_flaky_passes(self):
+        self.spec_writer()
+        self.write_file("round-1/checks.md", 'GATE: PASS\nCOMMIT: x\nFLAKY: ["T1", "T2"]\n', at=1)
+        self.write_file("round-1/merge-checks.md", 'GATE: PASS\nCOMMIT: x\nFLAKY: ["T1"]\n', at=2)
+        job = self.sync()
+        self.assertIsNone(job["metrics_error"])
+        group = self.factory_group(job)
+        self.assertEqual(group["metrics"]["flaky passes"], 2)
+        self.assertEqual(group["breakdown"]["flaky T1"], 2)
+        self.assertEqual(group["breakdown"]["flaky T2"], 1)
+
+    def test_malformed_flaky_is_ignored(self):
+        self.spec_writer()
+        self.write_file("round-1/checks.md", "GATE: PASS\nCOMMIT: x\nFLAKY: not json\n", at=1)
+        self.write_file("round-2/checks.md", 'GATE: PASS\nCOMMIT: x\nFLAKY: [1, "T1"]\n', at=2)
+        self.write_file("round-2/merge-checks.md", 'GATE: PASS\nCOMMIT: x\nFLAKY: {"T1": 1}\n', at=3)
+        job = self.sync()
+        self.assertIsNone(job["metrics_error"])
+        group = self.factory_group(job)
+        self.assertEqual(group["metrics"]["flaky passes"], 0)
+        self.assertNotIn("breakdown", group)
 
     def test_old_rows_without_new_fields(self):
         old = {"id": "a0", "agent": "builder", "model": "claude-opus-5-5", "round": 1, "started": stamp(0),
