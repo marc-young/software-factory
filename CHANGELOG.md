@@ -20,6 +20,14 @@ behaviour changes or weakened tests in the name of a cleanup, and new
 suppressions or loosened linter config. It also judges any reason `build.md`
 gives for leaving a finding unfixed.
 
+## #PRNUM: Let the builder run a fast mode of checks.sh
+
+`factory/checks.sh` now gets `FACTORY_CHECKS`: `fast` when the builder and its
+Stop hook run it, and `full` when the gate, the merge gate and the reruns run
+it. In fast mode a script may skip its slowest checks; the gate still runs the
+full suite. Supporting it is optional: a `checks.sh` that ignores the variable
+runs everything, as before.
+
 ## #PRNUM: Never make a check pass by silencing it
 
 The builder no longer makes a check pass by adding an inline suppression or by
@@ -83,6 +91,13 @@ metrics group counts `flaky passes`. Without `rerun.sh`, nothing changes.
 for, and skips itself while `factory/update.off` exists (`--force` overrides
 it). Plain `update` and `--pr` refuse to start when `HEAD` is behind
 `origin/<base_branch>`.
+
+## #PRNUM: Keep the newest limit figures when several sessions are open
+
+`factory/bin/statusline` now merges each session's figures into
+`factory/limits.json` instead of overwriting it, keeping the newest figure for
+each window, so an idle session's old figures no longer replace current ones
+on the dashboard and in `resume-at`.
 
 ## #PRNUM: Make health skip runs from before a merged fix
 

@@ -200,6 +200,15 @@ It must be non-interactive, must not rewrite files (no `--fix`, no
 `--update-snapshots`), and must exit non-zero on any failure. Keep
 `set -euo pipefail`.
 
+- `FACTORY_CHECKS` is `fast` or `full`. The builder and its Stop hook run
+  `checks.sh` with `fast`; the gate, the merge gate and the reruns always use
+  `full`. The variable is unset outside the factory, so with `set -u` read it as
+  `${FACTORY_CHECKS:-full}`.
+- Supporting `fast` is optional: a script that ignores the variable runs
+  everything, which is always correct. In fast mode, skip only the slowest
+  checks (an end-to-end suite, for example), and keep lint, build and the bulk
+  of the tests.
+
 **`factory/rerun.sh`** (optional). Reruns failing tests before the gate fails a
 round, so one flaky test doesn't cost a build round. Without the file, the gate
 never reruns anything.
@@ -464,9 +473,10 @@ Then tell the user, in a few lines:
   This replaces any status line they already have. `"refreshInterval": 60`
   re-runs it every minute, which keeps `factory/limits.json` fresh while the
   orchestrator waits on subagents. The figures are only as fresh as their last
-  open Claude Code session.
-- What the automatic restart does, from the section below, and that they can
-  run the factory unattended on a schedule.
+  open Claude Code session. Each session reports the figures from its own last
+  request, so an idle session sends old ones; the script keeps the newest
+  figure for each window, and an idle session can't overwrite a newer one.
+- What the automatic restart does, from the section below.
 
 ### Automatic restart after a limit
 
