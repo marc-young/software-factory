@@ -25,6 +25,7 @@ skim a job on the dashboard and read the detail only where it matters.
 | Spine | `factory/bin/job`, `gate`, `route` | Deterministic. `job` is the only writer of `job.json` and refuses illegal moves. |
 | Status line | `factory/bin/statusline` | Saves the 5-hour and weekly limit usage to `limits.json`, for the dashboard and `resume-at`. |
 | Resume time | `factory/bin/resume-at` | Reads `limits.json` and prints when to resume. The orchestrator books a one-shot `/factory run` in its own session at that time. |
+| Unattended runner | `factory/bin/unattended` | Started by the OS scheduler, if you set one up. Takes the lock `factory/logs/unattended.lock`, fast-forwards the base branch and runs one `claude -p "/factory run"`, logging to `factory/logs/`. A start while a live run holds the lock exits at once. |
 | Update | `factory/bin/update` | Merges a new software-factory version into the project on a `factory-update/<short-sha>` branch, using the files in `factory/manifest.txt` and the base commit in `factory/UPSTREAM`. Gate-protected files it prints as `manual` and leaves alone. For the new entries in upstream's `CHANGELOG.md`, which stays upstream and is read from the fetched commit, it applies the `### Applied steps` (`permissions.allow` entries, `.gitignore` lines) in its commit, adding only what is missing, and prints the manual steps. `--check` reads the base from `origin/<base_branch>` and files an update issue when upstream is newer and no open or matching closed one exists; it skips itself while `factory/update.off` exists, unless `--force`. Plain runs and `--pr` refuse to start when `HEAD` is behind `origin/<base_branch>`; `--pr` pushes the branch and opens a PR for it. |
 | Health | `factory/bin/health` | Adds up agent failures from each job's `agent-runs.json` and files across the last jobs, and flags the agent/model/failure-kind rows that repeat across jobs. A pattern with a merged fix (a merged job whose `issue.md` holds the pattern's `factory-pattern:` marker) counts only the runs after the fix job's `ended`; `--all` counts everything. The orchestrator prints it at the end of `/factory run`. Plain `health` is read-only; `propose` files a diagnosis's issue (in an install, with a note that the fix belongs upstream), `propose --upstream`, run only by a human, files a trimmed copy in software-factory, and `apply`, run only by a human, commits a diagnosis's local fix. |
 | Reviewer evals | `evals/` | Test cases from past reviewer misses, planted bugs and clean controls, plus `prepare` and `grade`, for measuring the reviewers. Run with `/factory eval reviewers`. Only in software-factory; not shipped. |
@@ -184,8 +185,10 @@ upstream fully: its changes were already built and reviewed by its own
 factory, so a clean update is not reviewed again downstream. An update is
 clean when it has no conflict, no `manual` file, no manual step and no
 overlap, and the branch holds only the script's `Update factory to <short>`
-commit, with nothing in it the script didn't report. An overlap is a feature
-the update adds, from upstream's new `CHANGELOG.md` entries, that duplicates a
+commit, with nothing in it the script didn't report. Applied steps don't make
+it unclean: the script made them, and the gate checked them against upstream.
+An overlap is a feature the update adds, from upstream's new `CHANGELOG.md`
+entries, that duplicates a
 mechanism the project already built for itself; the spec-writer lists them in
 the update spec. The files don't conflict, but the two mechanisms would
 compete, so a human picks one. The approver approves a clean update even
