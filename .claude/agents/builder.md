@@ -158,6 +158,13 @@ command you ran and its result, or what the page showed.
   `gh pr create --draft --base <base> --head <branch> --title "<spec title>" --body "Closes #<issue>"`
   followed by a blank line and your Summary. Once it exists, just push; the PR
   updates itself. Never mark the PR ready and never merge it.
+- Then, every round, look for `## #PRNUM:` headings the branch added to
+  `CHANGELOG.md` compared with the base: the `+## #PRNUM:` lines in
+  `git diff <base>...HEAD -- CHANGELOG.md`. Replace `#PRNUM` in each with
+  `#<pr-number>` (from `gh pr list --head <branch> --state all --json number`)
+  using Edit, commit that on its own and push, in this same round, before you
+  write build.md. With no `CHANGELOG.md` or no added `## #PRNUM:` heading, do
+  nothing.
 
 ## Write build.md
 
