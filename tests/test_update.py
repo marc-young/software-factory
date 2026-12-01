@@ -1,8 +1,10 @@
 """Tests for factory/bin/update and factory/manifest.txt, with local git repos only."""
 
 import ast
+import importlib.util
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -12,9 +14,24 @@ from pathlib import Path
 
 from tests.factory_tree import REPO
 
+
+def import_factory_changelog():
+    spec = importlib.util.spec_from_file_location("factory_changelog",
+                                                  REPO / "factory" / "bin" / "factory_changelog.py")
+    module = importlib.util.module_from_spec(spec)
+    saved, sys.dont_write_bytecode = sys.dont_write_bytecode, True  # no __pycache__ in factory/bin/
+    try:
+        spec.loader.exec_module(module)
+    finally:
+        sys.dont_write_bytecode = saved
+    return module
+
+
+factory_changelog = import_factory_changelog()
 LINES = "".join(f"line {i}\n" for i in range(1, 11))
 SECRET_URL = "https://user:s3cret@example.invalid/sf.git"
-MANIFEST = "factory/manifest.txt\nfactory/bin/update\nfactory/bin/factory_config.py\nfactory/config.json\n"
+MANIFEST = ("factory/manifest.txt\nfactory/bin/update\nfactory/bin/factory_config.py\n"
+            "factory/bin/factory_changelog.py\nfactory/config.json\n")
 CHANGELOG_BASE = """# Changelog
 
 ## #1: First
@@ -53,6 +70,24 @@ Line one.
 
 - outside any entry
 """ + CHANGELOG_BASE.split("\n", 2)[2]
+REAL_CHANGELOG = (REPO / "CHANGELOG.md").read_text(encoding="utf-8")
+UPDATE_ALLOW, HEALTH_ALLOW = "Bash(factory/bin/update:*)", "Bash(factory/bin/health:*)"
+HEALTH_IGNORE = "/factory/health/"
+APPLIED_LINES = [
+    f"applied step #34: added `{UPDATE_ALLOW}` to permissions.allow in .claude/settings.json",
+    f"applied step #62: added `{HEALTH_ALLOW}` to permissions.allow in .claude/settings.json",
+    f"applied step #63: added `{HEALTH_IGNORE}` to .gitignore"]
+SETTINGS = '{\n  "permissions": {\n    "allow": [\n      "Bash(git:*)"\n    ]\n  },\n  "model": "x"\n}\n'
+BAD_STEP = "## #4: Fourth\n\n### Applied steps\n\n- allow `Bash(x:*)` and more\n\n"
+
+
+def changelog_before(number):
+    """The repo's CHANGELOG.md with every entry from #<number> upward (and every #PRNUM one) removed."""
+    lines = REAL_CHANGELOG.splitlines(keepends=True)
+    first = next(i for i, line in enumerate(lines) if line.startswith("## "))
+    numbers = [re.match(r"## #(\d+):", line) for line in lines]
+    keep = next(i for i, m in enumerate(numbers) if m and int(m.group(1)) < number)
+    return "".join(lines[:first] + lines[keep:])
 
 
 class Repo:
@@ -93,7 +128,8 @@ class UpdateTest(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.tmp = Path(tmp.name)
         self.up = Repo(self.tmp / "upstream")
-        for path in ("factory/bin/update", "factory/bin/factory_config.py", "factory/config.json"):
+        for path in ("factory/bin/update", "factory/bin/factory_config.py", "factory/bin/factory_changelog.py",
+                     "factory/config.json"):
             dest = self.up.path / path
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy(REPO / path, dest)
@@ -659,6 +695,195 @@ class UpdateTest(unittest.TestCase):
         body = calls[-1]["stdin"]
         self.assertLess(body.index("## Manual files"), body.index("## Manual steps"))
         self.assertIn("## Manual steps\n\nNone: the changelog lists no manual steps for these changes.\n", body)
+
+    def applied_update(self, settings=SETTINGS, gitignore="/factory/jobs/\n", newline="\n"):
+        """Base with the repo's CHANGELOG.md from before #34, install, project's settings and .gitignore (None:
+        none), new with the real CHANGELOG.md. Returns new."""
+        new = self.changelog_update(changelog_before(34), REAL_CHANGELOG)
+        for path, text in ((".claude/settings.json", settings), (".gitignore", gitignore)):
+            if text is not None:
+                self.proj.write(path, text, newline)
+        self.proj.commit("project files")
+        return new
+
+    def head_bytes(self, path):
+        return subprocess.run(["git", "show", f"HEAD:{path}"], cwd=self.proj.path, capture_output=True,
+                              check=True).stdout
+
+    def applied_lines(self, res):
+        return [line for line in res.stdout.splitlines() if line.startswith("applied step")]
+
+    def test_applied_steps_from_before_34(self):
+        new = self.applied_update()
+        res = self.update()
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual(self.applied_lines(res), APPLIED_LINES)
+        lines = res.stdout.splitlines()
+        committed = lines.index(f"committed on branch factory-update/{new[:7]}; review it, resolve any conflicts "
+                                "there, then merge it")
+        self.assertEqual(lines[committed - 3:committed], APPLIED_LINES)
+        self.assertIn("updated factory/a.md", lines[:committed - 3])
+        settings, gitignore = self.proj.read(".claude/settings.json"), self.proj.read(".gitignore")
+        for value, text in ((UPDATE_ALLOW, settings), (HEALTH_ALLOW, settings), (HEALTH_IGNORE, gitignore)):
+            self.assertEqual(text.count(value), 1, value)
+        self.assertEqual(settings, SETTINGS.replace('"Bash(git:*)"', f'"Bash(git:*)",\n      "{UPDATE_ALLOW}",\n'
+                                                    f'      "{HEALTH_ALLOW}"'))
+        self.assertEqual(gitignore, "/factory/jobs/\n/factory/health/\n")
+        self.assertEqual(self.proj.git("log", "-1", "--format=%s").strip(), f"Update factory to {new[:7]}")
+        stat = self.proj.git("show", "--stat", "--format=", "HEAD")
+        self.assertIn(".claude/settings.json", stat)
+        self.assertIn(".gitignore", stat)
+        self.assertEqual(self.step_lines(res), [])
+        self.assert_clean_on(new[:7])
+
+    def test_applied_steps_second_run_is_no_op(self):
+        new = self.applied_update()
+        self.assertEqual(self.update().returncode, 0)
+        self.proj.git("checkout", "-q", "main")
+        self.proj.git("merge", "-q", "--ff-only", f"factory-update/{new[:7]}")
+        self.proj.git("push", "-q", "origin", "main")
+        settings, gitignore = self.head_bytes(".claude/settings.json"), self.head_bytes(".gitignore")
+        newer = self.upstream({"factory/a.md": "a3\n"})
+        res = self.update()
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual(self.applied_lines(res), [])
+        self.assertEqual(self.head_bytes(".claude/settings.json"), settings)
+        self.assertEqual(self.head_bytes(".gitignore"), gitignore)
+        self.assertEqual(self.proj.git("diff", "--name-only", "HEAD~1").split(), ["factory/UPSTREAM", "factory/a.md"])
+        self.assert_clean_on(newer[:7])
+        self.proj.git("checkout", "-q", "main")
+        self.proj.git("merge", "-q", "--ff-only", f"factory-update/{newer[:7]}")
+        self.assertEqual(self.update().stdout, f"already up to date at {newer[:7]}\n")
+
+    def test_applied_step_already_present(self):
+        settings = SETTINGS.replace('"Bash(git:*)"', f'"{UPDATE_ALLOW}"')
+        self.applied_update(settings, "/factory/health/\r\n/x/\n")
+        res = self.update()
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual(self.applied_lines(res), [
+            f"applied step #34: `{UPDATE_ALLOW}` already in permissions.allow in .claude/settings.json",
+            APPLIED_LINES[1],
+            f"applied step #63: `{HEALTH_IGNORE}` already in .gitignore"])
+        self.assertEqual(self.proj.read(".claude/settings.json").count(UPDATE_ALLOW), 1)
+        self.assertEqual(self.head_bytes(".gitignore"), b"/factory/health/\r\n/x/\n")
+        self.assertNotIn(".gitignore", self.proj.git("diff", "--name-only", "HEAD~1").split())
+
+    def test_applied_steps_keep_crlf(self):
+        self.applied_update(gitignore="/factory/jobs/\n/x/", newline="\r\n")
+        res = self.update()
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual(self.applied_lines(res), APPLIED_LINES)
+        self.assertEqual(self.head_bytes(".gitignore"), b"/factory/jobs/\r\n/x/\r\n/factory/health/\r\n")
+        settings = SETTINGS.replace('"Bash(git:*)"', f'"Bash(git:*)",\n      "{UPDATE_ALLOW}",\n'
+                                    f'      "{HEALTH_ALLOW}"')
+        self.assertEqual(self.head_bytes(".claude/settings.json"), settings.replace("\n", "\r\n").encode())
+
+    def test_applied_steps_keep_lf_and_inline_array(self):
+        self.applied_update('{"permissions": {"allow": ["Bash(git:*)"]}}', "/x/")
+        res = self.update()
+        self.assertEqual(res.returncode, 0, res.stderr)
+        expected = {"permissions": {"allow": ["Bash(git:*)", UPDATE_ALLOW, HEALTH_ALLOW]}}
+        self.assertEqual(self.head_bytes(".claude/settings.json"), json.dumps(expected).encode())
+        self.assertEqual(self.head_bytes(".gitignore"), b"/x/\n/factory/health/\n")
+
+    def test_applied_steps_create_missing_files(self):
+        self.applied_update(None, None)
+        res = self.update()
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual(self.applied_lines(res), APPLIED_LINES)
+        self.assertEqual(json.loads(self.proj.read(".claude/settings.json")),
+                         {"permissions": {"allow": [UPDATE_ALLOW, HEALTH_ALLOW]}})
+        self.assertEqual(self.head_bytes(".gitignore"), b"/factory/health/\n")
+        self.assertEqual(self.proj.git("ls-files", "-s", ".claude/settings.json")[:6], "100644")
+
+    def test_applied_steps_create_missing_allow(self):
+        for settings, expected in (('{"permissions": {"deny": ["Bash(rm:*)"]}, "model": "x"}',
+                                    {"permissions": {"deny": ["Bash(rm:*)"], "allow": [UPDATE_ALLOW, HEALTH_ALLOW]},
+                                     "model": "x"}),
+                                   ('{"model": "x"}', {"model": "x", "permissions": {"allow": [UPDATE_ALLOW,
+                                                                                               HEALTH_ALLOW]}}),
+                                   ('{"permissions": {"allow": []}}', {"permissions": {"allow": [UPDATE_ALLOW,
+                                                                                                 HEALTH_ALLOW]}})):
+            with self.subTest(settings=settings):
+                self.setUp()
+                self.applied_update(settings)
+                res = self.update()
+                self.assertEqual(res.returncode, 0, res.stderr)
+                self.assertEqual(self.applied_lines(res), APPLIED_LINES)
+                self.assertEqual(json.loads(self.proj.read(".claude/settings.json")), expected)
+
+    def test_malformed_applied_step_exits_2(self):
+        self.changelog_update(CHANGELOG_BASE, CHANGELOG_NEW.replace("## #3:", BAD_STEP + "## #3:"))
+        before = self.snapshot()
+        res = self.update()
+        self.assertEqual(res.returncode, 2, res.stderr)
+        self.assertIn("#4", res.stderr)
+        self.assertIn("- allow `Bash(x:*)` and more", res.stderr)
+        self.assertEqual(self.snapshot(), before)
+        res, calls = self.check()
+        self.assertEqual(res.returncode, 2, res.stderr)
+        self.assertIn("#4", res.stderr)
+        self.assertEqual(self.creates(calls), [])
+
+    def test_malformed_applied_steps(self):
+        for line in ("- allow ``", "- allow ` x`", "- allow `x` ", "- gitignore `a\tb`", "- deny `x`", "  more",
+                     "- allow `x`, `y`", "text"):
+            with self.subTest(line=line):
+                entries = factory_changelog.parse(f"## #5: Five\n\n### Applied steps\n\n- allow `ok`\n{line}\n")
+                self.assertEqual(entries[0].applied, [("allow", "ok")])
+                with self.assertRaisesRegex(factory_changelog.ChangelogError, "#5"):
+                    factory_changelog.applied_steps(entries)
+
+    def test_malformed_applied_step_in_old_entry_ignored(self):
+        bad = CHANGELOG_BASE.replace("## #1:", BAD_STEP + "## #1:")
+        new = self.changelog_update(bad, CHANGELOG_NEW.replace("## #2:", BAD_STEP + "## #2:"))
+        res = self.update()
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual(self.applied_lines(res), [])
+        self.assert_clean_on(new[:7])
+
+    def test_invalid_settings_exits_2(self):
+        for settings in ("{", "[]", '{"permissions": []}', '{"permissions": {"allow": {}}}'):
+            with self.subTest(settings=settings):
+                self.setUp()
+                self.applied_update(settings)
+                before = self.snapshot()
+                res = self.update()
+                self.assertEqual(res.returncode, 2, res.stderr)
+                self.assertIn(".claude/settings.json", res.stderr)
+                self.assertEqual(self.snapshot(), before)
+
+    def test_manual_file_alongside_applied_steps(self):
+        self.applied_update()
+        new = self.upstream({"factory/config.json": '{"labels": {"queue": "factory"}}\n'})
+        res = self.update()
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertIn("manual factory/config.json", res.stdout.splitlines())
+        self.assertEqual(self.applied_lines(res), APPLIED_LINES)
+        self.assertNotIn("factory/config.json", self.proj.git("diff", "--name-only", "HEAD~1").split())
+        self.assert_clean_on(new[:7])
+
+    def test_check_body_lists_applied_steps(self):
+        self.applied_update()
+        res, calls = self.check()
+        self.assertEqual(res.returncode, 0, res.stderr)
+        body = calls[-1]["stdin"]
+        files, applied, steps = body.index("## Manual files"), body.index("## Applied steps"), \
+            body.index("## Manual steps")
+        self.assertLess(files, applied)
+        self.assertLess(applied, steps)
+        self.assertIn("## Applied steps\n\n`factory/bin/update` applies these steps from upstream's CHANGELOG.md in "
+                      "its commit, adding only what is missing:\n\n"
+                      f"- #34: allow `{UPDATE_ALLOW}` in `.claude/settings.json`\n"
+                      f"- #62: allow `{HEALTH_ALLOW}` in `.claude/settings.json`\n"
+                      f"- #63: gitignore `{HEALTH_IGNORE}`\n\n## Manual steps", body)
+
+    def test_check_body_no_applied_steps(self):
+        self.base_and_new({"factory/a.md": "a\n"}, {"factory/a.md": "a2\n"})
+        res, calls = self.check()
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertIn("## Applied steps\n\nNone: the changelog lists no applied steps for these changes.\n\n"
+                      "## Manual steps", calls[-1]["stdin"])
 
     def test_changelog_not_utf8_exits_2(self):
         self.changelog_update(CHANGELOG_BASE, None)
