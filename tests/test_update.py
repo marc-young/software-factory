@@ -733,7 +733,11 @@ class UpdateTest(unittest.TestCase):
         stat = self.proj.git("show", "--stat", "--format=", "HEAD")
         self.assertIn(".claude/settings.json", stat)
         self.assertIn(".gitignore", stat)
-        self.assertEqual(self.step_lines(res), [])
+        # Only the manual steps of the real entries from #34 upward print; the applied steps don't.
+        manual = [int(n) for n, body in re.findall(r"^## #(\d+):(.*?)(?=^## |\Z)", REAL_CHANGELOG, re.M | re.S)
+                  if int(n) >= 34 and "### Manual steps" in body]
+        self.assertEqual(sorted({int(re.match(r"manual step #(\d+):", line).group(1))
+                                 for line in self.step_lines(res)}), sorted(manual))
         self.assert_clean_on(new[:7])
 
     def test_applied_steps_second_run_is_no_op(self):
