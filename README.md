@@ -194,7 +194,11 @@ They come from a test run on a small private calculator repo, with
   them in a direct PR. The manual steps that upstream's `CHANGELOG.md` lists
   for the new changes go to a human too. `CHANGELOG.md` stays upstream: the
   update reads it from the fetched commit. Create `factory/update.off` to turn
-  automatic updates off.
+  automatic updates off: `factory/bin/update --check` itself skips while it
+  exists, and `--check --force` runs it anyway. The check reads the base from
+  `origin/<base_branch>`, so a stale local checkout can't file a duplicate
+  issue, and plain `update` refuses to start until `HEAD` has every commit of
+  `origin/<base_branch>`.
 
 ## More from ZazenCodes
 

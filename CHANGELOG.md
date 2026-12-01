@@ -7,13 +7,13 @@ This file is not shipped: `factory/bin/update` reads it from the upstream
 commits it fetches and prints the manual steps of every entry that is new since
 the project's `factory/UPSTREAM`. See "Writing a changelog entry" in INSTALL.md.
 
-## #PRNUM: Rerun failing tests in the gate before failing a round
+## #PRNUM: Make update --check read the base from origin and honour update.off
 
-The gate now gives `factory/checks.sh` a file in `FACTORY_FAILED_TESTS` for the
-names of its failing tests. With the optional, project-owned
-`factory/rerun.sh`, it reruns those tests up to 2 times and passes the round
-when they all pass, marking `checks.md` with a `FLAKY:` header; the Factory
-metrics group counts `flaky passes`. Without `rerun.sh`, nothing changes.
+`factory/bin/update --check` now reads `factory/UPSTREAM` from
+`origin/<base_branch>`, skips a commit a closed update issue was already filed
+for, and skips itself while `factory/update.off` exists (`--force` overrides
+it). Plain `update` and `--pr` refuse to start when `HEAD` is behind
+`origin/<base_branch>`.
 
 ## #PRNUM: Make health skip runs from before a merged fix
 
