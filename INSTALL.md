@@ -200,6 +200,15 @@ It must be non-interactive, must not rewrite files (no `--fix`, no
 `--update-snapshots`), and must exit non-zero on any failure. Keep
 `set -euo pipefail`.
 
+- `FACTORY_CHECKS` is `fast` or `full`. The builder and its Stop hook run
+  `checks.sh` with `fast`; the gate, the merge gate and the reruns always use
+  `full`. The variable is unset outside the factory, so with `set -u` read it as
+  `${FACTORY_CHECKS:-full}`.
+- Supporting `fast` is optional: a script that ignores the variable runs
+  everything, which is always correct. In fast mode, skip only the slowest
+  checks (an end-to-end suite, for example), and keep lint, build and the bulk
+  of the tests.
+
 **`factory/rerun.sh`** (optional). Reruns failing tests before the gate fails a
 round, so one flaky test doesn't cost a build round. Without the file, the gate
 never reruns anything.
