@@ -1,4 +1,5 @@
-"""Tests for factory/bin/gate: the settings allowance for update branches, and rerunning the tests checks.sh names in FACTORY_FAILED_TESTS."""
+"""Tests for factory/bin/gate: the settings allowance for update branches, rerunning the tests checks.sh names in
+FACTORY_FAILED_TESTS, and the FACTORY_CHECKS mode (full for the gate, the merge gate and reruns, fast for --hook)."""
 
 import ast
 import json
@@ -344,6 +345,52 @@ class GateRerunTest(FactoryTreeTest):
         self.assertNotIn(self.repo.as_posix(), first)
         self.assertFalse(Path(first).exists())
         self.assertFalse(Path(second).exists())
+
+    # FACTORY_CHECKS: full for the gate, the merge gate and reruns, fast for --hook, whatever the caller set.
+    def seen_mode(self):
+        return (self.repo / "mode").read_text(encoding="utf-8").split()
+
+    def test_gate_runs_full_checks(self):
+        self.env["FACTORY_CHECKS"] = "fast"
+        self.script("checks.sh", f'echo "$FACTORY_CHECKS" > "{self.tmp_path("mode")}"; exit 0\n')
+        res = self.gate()
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertEqual(self.seen_mode(), ["full"])
+
+    def test_merge_gate_runs_full_checks(self):
+        self.env["FACTORY_CHECKS"] = "fast"
+        self.script("checks.sh", f'echo "$FACTORY_CHECKS" > "{self.tmp_path("mode")}"; exit 0\n')
+        res = self.gate("--merge")
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertEqual(self.seen_mode(), ["full"])
+
+    def test_rerun_runs_full_checks(self):
+        self.env["FACTORY_CHECKS"] = "fast"
+        self.script("checks.sh", NAMES_T1)
+        self.script("rerun.sh", f'echo "$FACTORY_CHECKS" >> "{self.tmp_path("mode")}"; exit 0\n')
+        res = self.gate()
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertEqual(self.seen_mode(), ["full"])
+
+    def hook(self, checks):
+        self.env["FACTORY_CHECKS"] = "full"
+        self.script("checks.sh", f'echo "$FACTORY_CHECKS" > "{self.tmp_path("mode")}"; {checks}\n')
+        transcript = self.repo / "transcript.jsonl"
+        first = {"message": {"role": "user", "content": "Job: 001-fixture. Job folder: x/."}}
+        transcript.write_text(json.dumps(first) + "\n", encoding="utf-8")
+        event = {"stop_hook_active": False, "agent_transcript_path": str(transcript)}
+        return self.run_bin("gate", "--hook", input=json.dumps(event))
+
+    def test_hook_runs_fast_checks(self):
+        res = self.hook("exit 0")
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertEqual(self.seen_mode(), ["fast"])
+
+    def test_hook_fast_failure_still_nudges(self):
+        res = self.hook("exit 1")
+        self.assertEqual(res.returncode, 2, res.stdout + res.stderr)
+        self.assertIn("The gate will reject this build.", res.stderr)
+        self.assertEqual(self.seen_mode(), ["fast"])
 
 
 if __name__ == "__main__":

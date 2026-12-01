@@ -29,6 +29,11 @@ every test passes on a rerun, the gate passes and checks.md gets a `FLAKY:`
 header and a `## Reruns` section. factory/rerun.sh is in FACTORY_FILES, so a
 branch can't change how its own failures are rerun.
 
+checks.sh and rerun.sh also get FACTORY_CHECKS, whatever the caller's
+environment holds: `full` for the gate, the merge gate and the reruns, which
+must run everything, and `fast` for --hook, where checks.sh may skip its
+slowest checks, since the gate runs the full suite after the builder finishes.
+
 One allowance: factory/bin/update applies the `### Applied steps` of upstream's
 CHANGELOG.md, and an `allow` step adds an entry to permissions.allow in
 .claude/settings.json. A branch that moves factory/UPSTREAM may change that file
@@ -254,9 +259,11 @@ def protected_changes(worktree):
     return hits, allowed
 
 
-def run_checks(worktree, *args, script=CHECKS, failed_tests=None):
+def run_checks(worktree, *args, mode, script=CHECKS, failed_tests=None):
     start = time.monotonic()
-    env = None if failed_tests is None else dict(os.environ, FACTORY_FAILED_TESTS=failed_tests)
+    env = dict(os.environ, FACTORY_CHECKS=mode)
+    if failed_tests is not None:
+        env["FACTORY_FAILED_TESTS"] = failed_tests
     # Resolve bash from PATH (Git Bash): Windows' own search tries System32 first, where WSL's bash lives.
     # errors="replace": dotnet's console output isn't always valid UTF-8.
     res = subprocess.run([shutil.which("bash") or "bash", str(script), *args], cwd=worktree, env=env,
@@ -279,7 +286,8 @@ def run_listing(worktree, *args, script=CHECKS):
     os.close(fd)
     try:
         # Forward slashes: Git Bash and POSIX shells both open C:/... and /tmp/... paths.
-        code, log, seconds = run_checks(worktree, *args, script=script, failed_tests=Path(path).as_posix())
+        code, log, seconds = run_checks(worktree, *args, mode="full", script=script,
+                                        failed_tests=Path(path).as_posix())
         return code, log, seconds, read_failed_tests(path)
     finally:
         try:
@@ -378,7 +386,7 @@ def hook():
     prompt = content if isinstance(content, str) else " ".join(b.get("text", "") for b in content)
     job_id = prompt.split("Job: ", 1)[1].split(".", 1)[0]
     job = json.loads((FACTORY / "jobs" / job_id / "job.json").read_text())
-    code, log, _ = run_checks(job["worktree"])
+    code, log, _ = run_checks(job["worktree"], mode="fast")
     if code != 0:
         tail = "\n".join(log.rstrip().splitlines()[-40:])
         print(f"factory/checks.sh fails in your worktree (exit {code}). The gate will reject this "
