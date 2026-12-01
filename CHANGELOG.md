@@ -1,11 +1,86 @@
 # Changelog
 
 The changes to software-factory that a project needs to know about, newest
-first. Each entry is headed `## #<PR number>: <title>`. When a project must do
-something by hand after updating, the entry lists it under `### Manual steps`.
-This file is not shipped: `factory/bin/update` reads it from the upstream
-commits it fetches and prints the manual steps of every entry that is new since
-the project's `factory/UPSTREAM`. See "Writing a changelog entry" in INSTALL.md.
+first. Each entry is headed `## #<PR number>: <title>`. When an update must add
+an entry to `permissions.allow` in `.claude/settings.json` or a line to
+`.gitignore`, the entry lists it under `### Applied steps`. When a project must
+do something else by hand after updating, the entry lists it under
+`### Manual steps`. This file is not shipped: `factory/bin/update` reads it from
+the upstream commits it fetches; for every entry that is new since the
+project's `factory/UPSTREAM`, it applies the applied steps in its commit and
+prints the manual steps. See "Writing a changelog entry" in INSTALL.md.
+
+## #PRNUM: Let the builder run a fast mode of checks.sh
+
+`factory/checks.sh` now gets `FACTORY_CHECKS`: `fast` when the builder and its
+Stop hook run it, and `full` when the gate, the merge gate and the reruns run
+it. In fast mode a script may skip its slowest checks; the gate still runs the
+full suite. Supporting it is optional: a `checks.sh` that ignores the variable
+runs everything, as before.
+
+## #PRNUM: Never make a check pass by silencing it
+
+The builder no longer makes a check pass by adding an inline suppression or by
+loosening a linter, analyzer, type checker or formatter config. It fixes the
+cause, or writes a BLOCKED build.md naming the check and the finding, so the
+job goes to a human.
+
+## #PRNUM: Apply changelog steps in update and let the gate accept them
+
+A changelog entry can now list `### Applied steps`: ``- allow `<entry>` `` adds
+an entry to `permissions.allow` in `.claude/settings.json`, and
+``- gitignore `<line>` `` adds a line to `.gitignore`. `factory/bin/update`
+applies them in its `Update factory to <short>` commit, adding only what is
+missing, and prints an `applied step #<PR>:` line for each. The update issue
+and PR bodies get an `## Applied steps` section. `factory/bin/gate` lets an
+update branch add exactly those `permissions.allow` entries: it works them out
+from upstream's own CHANGELOG.md after checking the branch's new
+`factory/UPSTREAM` against upstream's `main`. The approver still counts such an
+update as clean. The steps of #34, #62 and #63 are now applied steps.
+
+### Manual steps
+
+- Check by hand that `permissions.allow` in `.claude/settings.json` has
+  `Bash(factory/bin/update:*)` and `Bash(factory/bin/health:*)`, and that
+  `.gitignore` has `/factory/health/`, and add any that is missing in a direct
+  PR to the base branch: the `update` that runs this update predates applied
+  steps, so it skips those of #34, #62 and #63.
+
+## #PRNUM: Check update issues for overlap with project mechanisms
+
+On an update issue, the spec-writer now compares the features in upstream's
+new `CHANGELOG.md` entries with the project's own files and lists any
+duplicate under `## Overlaps` in the spec. The approver counts an update as
+clean only when that section holds only its `None:` line, and otherwise
+escalates so a human picks one mechanism.
+
+## #PRNUM: Run the factory unattended on a schedule
+
+New `factory/bin/unattended` runs one headless `claude -p "/factory run"` for
+an OS scheduler to start: it takes a lock so only one unattended run goes at a
+time, fast-forwards the base branch, and logs the run to `factory/logs/`.
+
+### Manual steps
+
+- Add `/factory/logs/` to `.gitignore`.
+- Optional: schedule the script, as "Running unattended on a schedule" in
+  INSTALL.md shows.
+
+## #PRNUM: Rerun failing tests in the gate before failing a round
+
+The gate now gives `factory/checks.sh` a file in `FACTORY_FAILED_TESTS` for the
+names of its failing tests. With the optional, project-owned
+`factory/rerun.sh`, it reruns those tests up to 2 times and passes the round
+when they all pass, marking `checks.md` with a `FLAKY:` header; the Factory
+metrics group counts `flaky passes`. Without `rerun.sh`, nothing changes.
+
+## #PRNUM: Make update --check read the base from origin and honour update.off
+
+`factory/bin/update --check` now reads `factory/UPSTREAM` from
+`origin/<base_branch>`, skips a commit a closed update issue was already filed
+for, and skips itself while `factory/update.off` exists (`--force` overrides
+it). Plain `update` and `--pr` refuse to start when `HEAD` is behind
+`origin/<base_branch>`.
 
 ## #PRNUM: Keep the newest limit figures when several sessions are open
 
@@ -85,32 +160,30 @@ and `factory/bin/health propose` files its fix as an issue labelled
 `factory:proposed`, never `factory`: add `factory` yourself to build one.
 `health.max_open_proposals` (default 2) caps the open proposals.
 
-### Manual steps
+Diagnoses quote transcripts and tool output, so `factory/health/` stays out of
+git.
 
-- Add `/factory/health/` to `.gitignore`: diagnoses quote transcripts and tool
-  output.
+### Applied steps
+
+- gitignore `/factory/health/`
 
 ## #62: Allow factory/bin/health in the unattended-run allowlist
 
 `/factory run` now runs `factory/bin/health` at the end of every run (#61), so
 the script must run without a permission prompt.
 
-### Manual steps
+### Applied steps
 
-- Add `Bash(factory/bin/health:*)` to `permissions.allow` in
-  `.claude/settings.json`, in a direct PR to the base branch (the gate protects
-  that file).
+- allow `Bash(factory/bin/health:*)`
 
 ## #34: Allow factory/bin/update in the unattended-run allowlist
 
 `/factory run` calls `factory/bin/update --check` at the start, so the script
 must run without a permission prompt.
 
-### Manual steps
+### Applied steps
 
-- Add `Bash(factory/bin/update:*)` to `permissions.allow` in
-  `.claude/settings.json`, in a direct PR to the base branch (the gate protects
-  that file).
+- allow `Bash(factory/bin/update:*)`
 
 ## #32: Move project tailoring out of shipped files
 

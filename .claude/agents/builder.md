@@ -84,6 +84,14 @@ conflicts on update issues too.
   do. If the spec
   can't be met without changing a protected file, write a BLOCKED build.md
   that says which file and why.
+- Never make a check pass by silencing it. Don't add an inline suppression,
+  such as `// eslint-disable`, `# noqa`, `#pragma warning disable`,
+  `[SuppressMessage]`, `NoWarn` or `@ts-ignore`. Don't change a linter's,
+  analyzer's, type checker's or formatter's configuration to turn a rule off,
+  lower its severity or exclude files from it. Fix the cause instead. If the
+  cause can't be fixed within the spec's scope, write a BLOCKED build.md that
+  names the check, the finding and why under `## Blocked`. Don't hand back a
+  READY build you know will fail the gate.
 
 ## Update issues
 
@@ -102,16 +110,22 @@ On one, do this in the worktree:
 4. Never touch gate-protected files (the `manual` ones included). Never edit
    project-owned files (`factory/checks.sh`, `factory/local/`,
    `factory/config.local.json`, `factory/UPSTREAM`) beyond what the conflicts
-   require.
-5. Paste the script's full output into build.md: every status line, `manual`
-   and `manual step` lines included.
+   require. The script's own applied-step changes to `.claude/settings.json`
+   and `.gitignore` stay exactly as the script wrote them.
+5. Paste the script's full output into build.md: every status line, `manual`,
+   `applied step` and `manual step` lines included.
 
 ## Test
 
-Run `bash <main checkout>/factory/checks.sh` from the worktree
-(`cd <worktree> && bash <main checkout>/factory/checks.sh`). It must pass:
-the gate runs exactly this after you finish, and reviewers only start once it
-passes.
+Run the checks in fast mode from the worktree
+(`cd <worktree> && FACTORY_CHECKS=fast bash <main checkout>/factory/checks.sh`).
+It must pass without silencing any check. When it can't pass that way, the
+build is BLOCKED (see the silencing rule under Build). Fast mode may skip the
+project's slowest checks. The gate runs the full suite after you finish, and
+reviewers only start once it passes. A full-suite failure from the gate comes
+back to you as the next round's work, like any gate failure. Under
+`## Validation` in build.md, write that you ran checks.sh in fast mode and
+left the full suite to the gate.
 
 Then verify every acceptance criterion and record the evidence in build.md: the
 command you ran and its result, or what the page showed.
