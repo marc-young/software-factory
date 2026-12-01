@@ -10,6 +10,14 @@ the upstream commits it fetches; for every entry that is new since the
 project's `factory/UPSTREAM`, it applies the applied steps in its commit and
 prints the manual steps. See "Writing a changelog entry" in INSTALL.md.
 
+## #PRNUM: Let the builder run a fast mode of checks.sh
+
+`factory/checks.sh` now gets `FACTORY_CHECKS`: `fast` when the builder and its
+Stop hook run it, and `full` when the gate, the merge gate and the reruns run
+it. In fast mode a script may skip its slowest checks; the gate still runs the
+full suite. Supporting it is optional: a `checks.sh` that ignores the variable
+runs everything, as before.
+
 ## #PRNUM: Never make a check pass by silencing it
 
 The builder no longer makes a check pass by adding an inline suppression or by

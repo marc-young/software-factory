@@ -112,7 +112,12 @@ else (see "The factory files and builds its own update" below).
 Tests aren't protected, since features have to update them; the code reviewer
 fails any test that was weakened, skipped or special-cased to pass. The
 builder also has a `SubagentStop` hook that runs the checks before it finishes,
-as a nudge; the gate is still what decides.
+as a nudge; the gate is still what decides. The builder and its hook run
+`checks.sh` with `FACTORY_CHECKS=fast`, which may skip the project's slowest
+checks, and the gate, the merge gate and the reruns always run it with
+`FACTORY_CHECKS=full`. Otherwise a slow suite runs twice a round, once for the
+builder and once for the gate, and the builder's long run can trip the agent's
+no-progress watchdog.
 
 **Metrics are the project's, shown without meaning.** A project can add an
 optional `factory/metrics.sh` that reports numbers per job, such as how often a
