@@ -20,6 +20,7 @@ factory/bin/unattended
 factory/bin/update
 factory/bin/health
 factory/bin/factory_config.py
+factory/bin/factory_changelog.py
 factory/dashboard.html
 factory/manifest.txt
 .claude/settings.json

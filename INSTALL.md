@@ -64,7 +64,7 @@ file: an update overwrites them.
   the agents in `.claude/agents/`, `factory/config.json`, `factory/bin/*`,
   `factory/dashboard.html` and `factory/manifest.txt`, the list of them.
 - **Project-owned** (an update never touches them): `factory/checks.sh`,
-  `factory/metrics.sh` (optional), `factory/local/`,
+  `factory/metrics.sh` (optional), `factory/rerun.sh` (optional), `factory/local/`,
   `factory/config.local.json` and `factory/UPSTREAM`.
   `factory/UPSTREAM` records the software-factory commit the shipped files came
   from. Never edit it by hand: `factory/bin/update` writes it.
@@ -82,15 +82,23 @@ that branch before merging it. `--base <sha>` updates an install that predates
 `factory/config.local.json` overrides the default upstream, and `--from`
 overrides both. `--pr` also pushes the branch to `origin` and opens a PR from it
 to the branch you ran it on, through `gh`. The PR body lists the upstream
-commits, the `manual` files, the manual steps and any conflicts; a conflicted
-update still opens the PR, for you to resolve there.
+commits, the `manual` files, the applied steps, the manual steps and any
+conflicts; a conflicted update still opens the PR, for you to resolve there.
 
 Some changes need a step in the project that no file merge can make.
-software-factory's `CHANGELOG.md` lists those as manual steps. It stays
-upstream: `update` reads it from the fetched commit, and after the commit it
-prints one `manual step #<PR>: <text>` line for each step of the entries that
-are new since `factory/UPSTREAM`. Do each one by hand, in a direct PR to the
-base branch when it touches a gate-protected file.
+software-factory's `CHANGELOG.md` lists those. It stays upstream: `update`
+reads it from the fetched commit, and acts on the entries that are new since
+`factory/UPSTREAM`. Their applied steps (an entry in `permissions.allow` in
+`.claude/settings.json`, or a line in `.gitignore`) it makes itself, in its
+`Update factory to <short>` commit: it adds only what is missing, oldest entry
+first, and leaves every other entry, key and line as it is. It prints one
+`applied step #<PR>: added ...` line for each one it added and one
+`applied step #<PR>: ... already in ...` line for each one the project already
+had, before the `committed on branch` line. `factory/bin/gate` lets the update
+branch make these `.claude/settings.json` additions (see "Automatic updates").
+After the commit, `update` prints one `manual step #<PR>: <text>` line for each
+manual step. Do each one by hand, in a direct PR to the base branch when it
+touches a gate-protected file.
 
 After those, for each `<!-- factory-rule: <id> -->` marker in
 `factory/local/<agent>.md` of an agent whose `.claude/agents/<agent>.md`
@@ -118,13 +126,22 @@ already merged. It changes no files and makes no branch. When upstream is
 newer, it files one "Update the factory from software-factory" issue labelled
 `factory`, unless one is already open or a closed one was already filed for the
 same upstream commit. The issue lists the new
-upstream commits, any `manual` files, and the changelog's manual steps under
-`## Manual steps`. `/factory run` runs the check once at the start, so the
+upstream commits, any `manual` files, the changelog's applied steps under
+`## Applied steps` and its manual steps under `## Manual steps`.
+`/factory run` runs the check once at the start, so the
 factory picks the issue up and builds it like any job: the builder runs
-`factory/bin/update`, resolves the conflicts and opens a PR. When the update
+`factory/bin/update`, resolves the conflicts and opens a PR. The gate normally
+fails a branch that changes `.claude/settings.json`, but it lets an update
+branch append `permissions.allow` entries that upstream's own `CHANGELOG.md`
+lists as applied steps. It works them out itself: it fetches `main` from
+`upstream_url` (else `update`'s default), checks that the branch's new
+`factory/UPSTREAM` is on it, and reads the changelog from the old and new
+upstream commits, never from the branch. Any other change to the file still
+fails the gate. When the update
 has a `manual` file or a manual step, the approver escalates the PR to you with
 the files to apply and the steps to do. An update with no conflict, no `manual`
-file and no manual step is approved and merged with no human step. Create an
+file and no manual step is approved and merged with no human step, applied
+steps or not. Create an
 empty `factory/update.off` to turn automatic updates off; delete it to turn
 them back on. Commit it to turn them off for everyone. `update --check` itself
 honours it: it prints one line and exits without fetching anything.
@@ -133,25 +150,46 @@ honours it: it prints one line and exits without fetching anything.
 commits from `origin/<base_branch>`: pull first.
 
 **Writing a changelog entry.** This is for software-factory contributors. When
-a change needs a manual step in projects, add an entry at the top of
-`CHANGELOG.md`, below the preamble:
+a change needs a step in projects, add an entry at the top of `CHANGELOG.md`,
+below the preamble:
 
 ```markdown
 ## #<PR>: <title>
 
 What changed, in a sentence or two.
 
+### Applied steps
+
+- allow `Bash(factory/bin/example:*)`
+- gitignore `/factory/example/`
+
 ### Manual steps
 
-- Add `Bash(factory/bin/example:*)` to `permissions.allow` in
-  `.claude/settings.json`, in a direct PR to the base branch.
+- Move the project's example settings into `factory/config.local.json`, in a
+  direct PR to the base branch.
 ```
 
-Each bullet is one action and says what to do and where. A bullet may go on
-over more lines indented by two spaces. A step on a gate-protected file
-(`.claude/settings.json`, `factory/config.json`) is done in a direct PR to the
-base branch. Write the PR number in the heading once the PR is open:
-`update` only reads headings of the form `## #<number>:`.
+Use `### Applied steps` when the step only adds an entry to `permissions.allow`
+in `.claude/settings.json` or a line to `.gitignore`: `update` makes those
+itself. Each bullet is exactly one line in one of two forms:
+
+- ``- allow `<entry>` `` adds `<entry>` to `permissions.allow`.
+- ``- gitignore `<line>` `` adds `<line>` as a line of `.gitignore`.
+
+The value between the backticks must be non-empty, with no backtick, no leading
+or trailing whitespace and no control character. Any other non-blank line in
+the section, a continuation line included, is malformed: `update` exits 2 on it
+(before it makes a branch or files an issue) while the entry is new since the
+project's base. A step is applied only when the value is missing, so it is safe
+to list a value a project may already have.
+
+Use `### Manual steps` for everything else: removals, moves, settings outside
+`permissions.allow`, anything a human must judge. Each bullet is one action and
+says what to do and where. A bullet may go on over more lines indented by two
+spaces. A step on a gate-protected file (`.claude/settings.json`,
+`factory/config.json`) is done in a direct PR to the base branch. Write the PR
+number in the heading once the PR is open: `update` only reads headings of the
+form `## #<number>:`.
 
 **`factory/checks.sh`.** Replace the placeholder with the project's real
 checks: install dependencies if a fresh worktree needs them, then lint,
@@ -161,6 +199,36 @@ and CI config. The script runs with a job's worktree as its working directory.
 It must be non-interactive, must not rewrite files (no `--fix`, no
 `--update-snapshots`), and must exit non-zero on any failure. Keep
 `set -euo pipefail`.
+
+**`factory/rerun.sh`** (optional). Reruns failing tests before the gate fails a
+round, so one flaky test doesn't cost a build round. Without the file, the gate
+never reruns anything.
+
+- The gate gives `factory/checks.sh` the path of an empty file in
+  `FACTORY_FAILED_TESTS`. The variable is unset outside the gate, so with
+  `set -u` read it as `${FACTORY_FAILED_TESTS:-}`. Save the path in a local
+  variable and `unset FACTORY_FAILED_TESTS` before running project code, so
+  the branch's tests can't write to it.
+- `checks.sh` writes the names of its failing tests there, one per line, and
+  still exits non-zero. It names tests only when every other step it runs
+  (lint, build, the rest of the suite) ran and passed: the gate trusts a
+  non-empty list to mean "only these tests failed".
+- When `checks.sh` fails, no protected path changed and it named 1 to 20 tests,
+  the gate runs `bash factory/rerun.sh <test>...` in the job's worktree, from
+  the main checkout, with each name as its own argument. More than 20 names
+  aren't rerun.
+- `rerun.sh` gets its own empty `FACTORY_FAILED_TESTS` file. It writes the
+  tests that still fail there and exits non-zero; exit 0 with nothing written
+  means all passed. A failing exit that names none of its tests counts as all
+  of them still failing.
+- The gate tries at most 2 times, each time with only the tests still failing.
+  When every test passes on a rerun, the gate passes: `checks.md` keeps
+  `GATE: PASS` on line 1 and adds `FLAKY: ["<test>", ...]` (a JSON array) on
+  line 3. Whenever it reran, or skipped for too many names, `checks.md` gets a
+  `## Reruns` section with each test's first failure and outcome, and
+  `checks.log` gets each rerun's output.
+- The gate protects `factory/rerun.sh`, so add it in a direct PR to the base
+  branch.
 
 **`factory/metrics.sh`** (optional). Per-job metrics for the dashboard, for
 example how often a tool the checks run caught something. Without the file, jobs
@@ -231,7 +299,8 @@ replaces the shipped value whole. So `"ports": { "base": 6100 }` keeps the
 shipped `step`, and a local `protected_paths` lists only the project's extra
 paths. The gate always protects the factory's own files
 (`.claude/settings.json`, `factory/checks.sh`, `factory/config.json`,
-`factory/config.local.json`, `factory/local/*` and `factory/metrics.sh`)
+`factory/config.local.json`, `factory/local/*`, `factory/metrics.sh` and
+`factory/rerun.sh`)
 whatever the list says, and
 fails a job that even adds one, because `factory/config.local.json` and
 `factory/local/` change the factory just by existing. Only a human creates or

@@ -192,9 +192,11 @@ They come from a test run on a small private calculator repo, with
   and files an update issue when there is a newer version, which the factory
   builds like any job. Files the gate always protects (`.claude/settings.json`,
   `factory/config.json`) come out as `manual` and go to a human, who applies
-  them in a direct PR. The manual steps that upstream's `CHANGELOG.md` lists
-  for the new changes go to a human too. `CHANGELOG.md` stays upstream: the
-  update reads it from the fetched commit. Create `factory/update.off` to turn
+  them in a direct PR. The applied steps that upstream's `CHANGELOG.md` lists
+  for the new changes (a `permissions.allow` entry, a `.gitignore` line) the
+  update makes itself, and the gate checks them against upstream; only the
+  manual steps go to a human. `CHANGELOG.md` stays upstream: the update reads
+  it from the fetched commit. Create `factory/update.off` to turn
   automatic updates off: `factory/bin/update --check` itself skips while it
   exists, and `--check --force` runs it anyway. The check reads the base from
   `origin/<base_branch>`, so a stale local checkout can't file a duplicate

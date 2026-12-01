@@ -1,11 +1,43 @@
 # Changelog
 
 The changes to software-factory that a project needs to know about, newest
-first. Each entry is headed `## #<PR number>: <title>`. When a project must do
-something by hand after updating, the entry lists it under `### Manual steps`.
-This file is not shipped: `factory/bin/update` reads it from the upstream
-commits it fetches and prints the manual steps of every entry that is new since
-the project's `factory/UPSTREAM`. See "Writing a changelog entry" in INSTALL.md.
+first. Each entry is headed `## #<PR number>: <title>`. When an update must add
+an entry to `permissions.allow` in `.claude/settings.json` or a line to
+`.gitignore`, the entry lists it under `### Applied steps`. When a project must
+do something else by hand after updating, the entry lists it under
+`### Manual steps`. This file is not shipped: `factory/bin/update` reads it from
+the upstream commits it fetches; for every entry that is new since the
+project's `factory/UPSTREAM`, it applies the applied steps in its commit and
+prints the manual steps. See "Writing a changelog entry" in INSTALL.md.
+
+## #PRNUM: Apply changelog steps in update and let the gate accept them
+
+A changelog entry can now list `### Applied steps`: ``- allow `<entry>` `` adds
+an entry to `permissions.allow` in `.claude/settings.json`, and
+``- gitignore `<line>` `` adds a line to `.gitignore`. `factory/bin/update`
+applies them in its `Update factory to <short>` commit, adding only what is
+missing, and prints an `applied step #<PR>:` line for each. The update issue
+and PR bodies get an `## Applied steps` section. `factory/bin/gate` lets an
+update branch add exactly those `permissions.allow` entries: it works them out
+from upstream's own CHANGELOG.md after checking the branch's new
+`factory/UPSTREAM` against upstream's `main`. The approver still counts such an
+update as clean. The steps of #34, #62 and #63 are now applied steps.
+
+### Manual steps
+
+- Check by hand that `permissions.allow` in `.claude/settings.json` has
+  `Bash(factory/bin/update:*)` and `Bash(factory/bin/health:*)`, and that
+  `.gitignore` has `/factory/health/`, and add any that is missing in a direct
+  PR to the base branch: the `update` that runs this update predates applied
+  steps, so it skips those of #34, #62 and #63.
+
+## #PRNUM: Check update issues for overlap with project mechanisms
+
+On an update issue, the spec-writer now compares the features in upstream's
+new `CHANGELOG.md` entries with the project's own files and lists any
+duplicate under `## Overlaps` in the spec. The approver counts an update as
+clean only when that section holds only its `None:` line, and otherwise
+escalates so a human picks one mechanism.
 
 ## #PRNUM: Run the factory unattended on a schedule
 
@@ -98,32 +130,30 @@ and `factory/bin/health propose` files its fix as an issue labelled
 `factory:proposed`, never `factory`: add `factory` yourself to build one.
 `health.max_open_proposals` (default 2) caps the open proposals.
 
-### Manual steps
+Diagnoses quote transcripts and tool output, so `factory/health/` stays out of
+git.
 
-- Add `/factory/health/` to `.gitignore`: diagnoses quote transcripts and tool
-  output.
+### Applied steps
+
+- gitignore `/factory/health/`
 
 ## #62: Allow factory/bin/health in the unattended-run allowlist
 
 `/factory run` now runs `factory/bin/health` at the end of every run (#61), so
 the script must run without a permission prompt.
 
-### Manual steps
+### Applied steps
 
-- Add `Bash(factory/bin/health:*)` to `permissions.allow` in
-  `.claude/settings.json`, in a direct PR to the base branch (the gate protects
-  that file).
+- allow `Bash(factory/bin/health:*)`
 
 ## #34: Allow factory/bin/update in the unattended-run allowlist
 
 `/factory run` calls `factory/bin/update --check` at the start, so the script
 must run without a permission prompt.
 
-### Manual steps
+### Applied steps
 
-- Add `Bash(factory/bin/update:*)` to `permissions.allow` in
-  `.claude/settings.json`, in a direct PR to the base branch (the gate protects
-  that file).
+- allow `Bash(factory/bin/update:*)`
 
 ## #32: Move project tailoring out of shipped files
 
