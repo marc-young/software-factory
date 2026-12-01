@@ -10,6 +10,13 @@ the upstream commits it fetches; for every entry that is new since the
 project's `factory/UPSTREAM`, it applies the applied steps in its commit and
 prints the manual steps. See "Writing a changelog entry" in INSTALL.md.
 
+## #PRNUM: Escalate paid-API, build-settings and decision-record changes
+
+The approver now escalates a change to prompts sent to a paid API or to how
+often such an API is called, a change to build settings (toolchain or version
+pins, compiler, analyzer or warning settings, linter rules), and an edit to an
+existing decision record. A clean factory update is exempt from these triggers.
+
 ## #PRNUM: Catch fixes that game the measure in code review
 
 The code reviewer now checks that a change which makes a method, its parameter
