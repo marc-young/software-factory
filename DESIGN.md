@@ -25,6 +25,7 @@ skim a job on the dashboard and read the detail only where it matters.
 | Spine | `factory/bin/job`, `gate`, `route` | Deterministic. `job` is the only writer of `job.json` and refuses illegal moves. |
 | Status line | `factory/bin/statusline` | Saves the 5-hour and weekly limit usage to `limits.json`, for the dashboard and `resume-at`. |
 | Resume time | `factory/bin/resume-at` | Reads `limits.json` and prints when to resume. The orchestrator books a one-shot `/factory run` in its own session at that time. |
+| Unattended runner | `factory/bin/unattended` | Started by the OS scheduler, if you set one up. Takes the lock `factory/logs/unattended.lock`, fast-forwards the base branch and runs one `claude -p "/factory run"`, logging to `factory/logs/`. A start while a live run holds the lock exits at once. |
 | Update | `factory/bin/update` | Merges a new software-factory version into the project on a `factory-update/<short-sha>` branch, using the files in `factory/manifest.txt` and the base commit in `factory/UPSTREAM`. Gate-protected files it prints as `manual` and leaves alone. It prints the manual steps of the new entries in upstream's `CHANGELOG.md`, which stays upstream and is read from the fetched commit. `--check` reads the base from `origin/<base_branch>` and files an update issue when upstream is newer and no open or matching closed one exists; it skips itself while `factory/update.off` exists, unless `--force`. Plain runs and `--pr` refuse to start when `HEAD` is behind `origin/<base_branch>`; `--pr` pushes the branch and opens a PR for it. |
 | Health | `factory/bin/health` | Adds up agent failures from each job's `agent-runs.json` and files across the last jobs, and flags the agent/model/failure-kind rows that repeat across jobs. A pattern with a merged fix (a merged job whose `issue.md` holds the pattern's `factory-pattern:` marker) counts only the runs after the fix job's `ended`; `--all` counts everything. The orchestrator prints it at the end of `/factory run`. Plain `health` is read-only; `propose` files a diagnosis's issue (in an install, with a note that the fix belongs upstream), `propose --upstream`, run only by a human, files a trimmed copy in software-factory, and `apply`, run only by a human, commits a diagnosis's local fix. |
 | Reviewer evals | `evals/` | Test cases from past reviewer misses, planted bugs and clean controls, plus `prepare` and `grade`, for measuring the reviewers. Run with `/factory eval reviewers`. Only in software-factory; not shipped. |
@@ -52,13 +53,17 @@ The legal moves are in `TRANSITIONS` at the top of `factory/bin/job`.
 ## Decisions
 
 **Issues are the queue; you trigger the run.** `/factory run` drains every open
-`factory` issue. Nothing runs in GitHub Actions or on a schedule: the factory
-runs on your machine, on your Claude plan, when you start it. The one exception
-is the restart after a limit reset: while jobs are unfinished, the orchestrator
-keeps one one-shot `/factory run` booked in its own session for just after the
-next reset, and it fires only while that session is open. An issue can't
-start a Claude Code session by itself, and keeping it local means your
-worktrees, dev servers and dashboard are right there.
+`factory` issue. Nothing runs in GitHub Actions: the factory runs on your
+machine, on your Claude plan, when you start it. There are two exceptions. The
+first is the restart after a limit reset: while jobs are unfinished, the
+orchestrator keeps one one-shot `/factory run` booked in its own session for
+just after the next reset, and it fires only while that session is open. The
+second is optional: you can have your OS scheduler start
+`factory/bin/unattended`, for example hourly, which runs one headless
+`/factory run`. A booking made in that headless run dies with it, so the next
+scheduled start is what restarts it after a limit. An issue can't start a
+Claude Code session by itself, and keeping it local means your worktrees, dev
+servers and dashboard are right there.
 
 **One orchestrator for every job.** The session running `/factory run` starts up
 to `concurrency` jobs and spawns every agent as a background subagent. There
@@ -221,8 +226,8 @@ planted bug (a clean job's diff plus one hidden defect), or a control (a clean
 job's diff unchanged, which expects `PASS`). The controls catch a reviewer that
 asks for changes on everything: each `CHANGES` on one is a false alarm.
 `/factory eval reviewers` runs the reviewers on them and grades the result.
-The orchestrator spawns the reviewers, as for a job, because Claude Code has no
-headless sessions a script could start. Grading is keyword matching on the
+The orchestrator spawns the reviewers, so they run exactly as they do in a
+job. Grading is keyword matching on the
 saved review, with no LLM: it is cheap, repeatable, and a judge model would
 need its own evals. `evals/bin/prepare` puts each case in the system temp
 folder behind a fake main checkout, a copy of `factory/bin/` holding the eval
@@ -317,7 +322,14 @@ triages its own issues.
 - One PR per issue; at most `max_rounds` build rounds per job before a human
   is asked.
 - The restart after a limit happens in the orchestrator's own session, with
-  its permissions. There is no second, headless session.
+  its permissions. The only other way the factory starts without you is the
+  unattended runner, `factory/bin/unattended`: a script the OS scheduler
+  starts, which runs one headless `claude -p "/factory run"` with the same
+  `.claude/settings.json` allowlist and no permission skipping, so a command
+  outside the allowlist is refused. Its lock, `factory/logs/unattended.lock`,
+  keeps it to one unattended orchestrator per checkout; a lock whose process
+  is gone is stale and is replaced. The lock doesn't cover a `/factory run`
+  you start yourself.
 
 ## What changed from v1
 

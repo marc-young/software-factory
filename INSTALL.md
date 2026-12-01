@@ -297,7 +297,7 @@ Each job works in its own git worktree, a full checkout of the repo at
 read `.gitignore` sees those copies too; exclude `.worktrees/` in its config.
 ```
 
-**`.gitignore`.** Append these five lines:
+**`.gitignore`.** Append these six lines:
 
 ```gitignore
 /factory/jobs/
@@ -305,6 +305,7 @@ read `.gitignore` sees those copies too; exclude `.worktrees/` in its config.
 /factory/limits.json
 /factory/resume.off
 /factory/health/
+/factory/logs/
 ```
 
 `factory/jobs/` is runtime state (job metadata, specs, reviews, check logs)
@@ -313,24 +314,25 @@ checkout in `.worktrees/<job-id>`. `factory/limits.json` is the latest limit
 usage that `factory/bin/statusline` saves for the dashboard and
 `factory/bin/resume-at`. `factory/resume.off` is the off switch for the
 automatic restart (step 4). `factory/health/` holds the diagnoses that
-`/factory diagnose` writes, which quote transcripts and tool output. None of
-them belongs in the repo.
+`/factory diagnose` writes, which quote transcripts and tool output.
+`factory/logs/` holds the logs and the lock of the unattended runner,
+`factory/bin/unattended` (step 4). None of them belongs in the repo.
 Everything you copied in step 1 does: the skill in `.claude/skills/factory/`,
 the agents in `.claude/agents/`, `.claude/settings.json` and the rest of
-`factory/` are part of the project and get committed, so ignore only these five
+`factory/` are part of the project and get committed, so ignore only these six
 paths, never `.claude/` or `factory/`.
 
 Then run `git check-ignore --no-index factory/bin/job`. If it prints nothing, you're done:
 add nothing more. If it prints the path, an existing rule in the project (for
 example `bin/` or Visual Studio's `[Bb]in/`) hides the factory scripts. Add
-these two lines below the five factory lines:
+these two lines below the six factory lines:
 
 ```gitignore
 # keep the factory scripts: an earlier rule ignores bin/
 !/factory/bin/
 ```
 
-This negation is the one exception to "only these five paths": it un-ignores
+This negation is the one exception to "only these six paths": it un-ignores
 `factory/bin/` rather than ignoring anything. Run the check again; it must
 print nothing.
 
@@ -355,8 +357,8 @@ gh label create factory:needs-human --color D93F0B --description "The factory ne
    `python3 -m json.tool factory/config.local.json` if that file exists.
 5. No file in `.claude/agents/` differs from the source: project additions
    belong in `factory/local/`.
-6. `git check-ignore factory/jobs/x .worktrees/x factory/limits.json factory/resume.off factory/health/x`
-   prints all five paths, `git check-ignore --no-index factory/bin/job` prints nothing, and
+6. `git check-ignore factory/jobs/x .worktrees/x factory/limits.json factory/resume.off factory/health/x factory/logs/x`
+   prints all six paths, `git check-ignore --no-index factory/bin/job` prints nothing, and
    `git status --porcelain --untracked-files=all` lists every file in
    `factory/manifest.txt`, plus `factory/checks.sh` and `factory/UPSTREAM`, as
    committable.
@@ -394,7 +396,8 @@ Then tell the user, in a few lines:
   re-runs it every minute, which keeps `factory/limits.json` fresh while the
   orchestrator waits on subagents. The figures are only as fresh as their last
   open Claude Code session.
-- What the automatic restart does, from the section below.
+- What the automatic restart does, from the section below, and that they can
+  run the factory unattended on a schedule.
 
 ### Automatic restart after a limit
 
@@ -413,8 +416,9 @@ limit resets, in the same Claude Code session.
   long it waits for agents. When it fires while jobs are still running, it
   starts only what isn't already running.
 - **Only while the session is open.** The booking lives in that session.
-  Closing the terminal or the session means nothing restarts; run
-  `/factory run` yourself after the reset.
+  After you close the terminal or the session, the booking is gone: run
+  `/factory run` yourself after the reset, or let a scheduled unattended run
+  start it (see "Running unattended on a schedule" below).
 - **Stopped agents.** An agent that a limit stopped is run again from its
   job's current step, not counted as a failure.
 - **Permissions.** A resumed run happens while nobody is watching, so a
@@ -436,3 +440,88 @@ limit resets, in the same Claude Code session.
 - **Turn it off.** Create an empty `factory/resume.off`. The orchestrator
   then books nothing and cancels any booking it holds. Delete the file to turn
   the restart back on.
+
+### Running unattended on a schedule
+
+`factory/bin/unattended` runs the factory once with no session open. It takes
+a lock, fast-forwards the base branch with
+`git pull --ff-only origin <base_branch>`, and runs `claude -p "/factory run"`
+from the project root. A print-mode session waits for the agents it starts, so
+the run drains the queue as an interactive one does, then exits. The script
+exits with the run's exit code. It needs the main checkout on `base_branch`; it
+never switches branches.
+
+- **Schedule it to recur, for example hourly.** A `CronCreate` booking made in
+  a `claude -p` run doesn't survive the run's exit, so the in-session restart
+  after a limit never fires. The next scheduled start restarts the factory once
+  the limit has reset. A start while a run is still going exits at once (see
+  the lock below), so an hourly schedule doesn't stack runs.
+- **Run it as you.** The task must run as the user whose `claude` login, `gh`
+  auth and git credentials the factory uses, with `claude`, `gh` and `git` on
+  its `PATH`. Schedulers start tasks with a short `PATH`; set it as the
+  examples do.
+- **No one answers prompts.** An unattended run can't answer a permission
+  prompt, so a command outside the allowlist in `.claude/settings.json` is
+  refused, not asked about. The script passes no permission-skipping flag.
+  Add the commands the project's jobs need to the allowlist yourself.
+- **One unattended run per checkout.** The script holds
+  `factory/logs/unattended.lock`, which records its PID and start time, for the
+  whole run. A second start while that process is alive prints the PID and
+  start time and exits 1. A lock left by a process that is gone, for example
+  after a reboot, is stale: the next start replaces it and says so. If the PID
+  in a stale lock now belongs to an unrelated process, the lock looks alive;
+  delete the file. The lock doesn't cover a `/factory run` you start yourself:
+  check `factory/logs/unattended.lock` first, and don't start one while an
+  unattended run is going, or two orchestrators would work on the same jobs.
+- **Logs.** Each start that takes the lock writes
+  `factory/logs/unattended-<YYYYMMDD-HHMMSS>.log` (local time): the lock, the
+  pull, the command, the run's full output and its exit code. A start refused
+  by the lock writes no log. Nothing deletes old logs.
+- **Turn it off.** `factory/resume.off` also stops scheduled starts: the
+  script logs that the off switch is set and exits 0 without a run. Remove the
+  scheduled task to stop it for good.
+
+Each example starts the script hourly. Replace the path with the project's
+absolute path.
+
+Windows Task Scheduler, from a Command Prompt as the user who runs the
+factory (by default the task runs only while that user is logged on):
+
+```bat
+schtasks /Create /TN "software-factory" /SC HOURLY /TR "python C:\absolute\path\to\project\factory\bin\unattended"
+```
+
+cron (`crontab -e`), with a `PATH` that has `claude`, `gh`, `git` and
+`python3` on it:
+
+```cron
+PATH=/usr/local/bin:/usr/bin:/bin:/home/you/.local/bin
+0 * * * * python3 /absolute/path/to/project/factory/bin/unattended
+```
+
+launchd on macOS: save this as
+`~/Library/LaunchAgents/com.software-factory.unattended.plist`, then run
+`launchctl load ~/Library/LaunchAgents/com.software-factory.unattended.plist`:
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.software-factory.unattended</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/usr/bin/python3</string>
+    <string>/absolute/path/to/project/factory/bin/unattended</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/Users/you/.local/bin</string>
+  </dict>
+  <key>StartInterval</key>
+  <integer>3600</integer>
+</dict>
+</plist>
+```

@@ -7,6 +7,18 @@ This file is not shipped: `factory/bin/update` reads it from the upstream
 commits it fetches and prints the manual steps of every entry that is new since
 the project's `factory/UPSTREAM`. See "Writing a changelog entry" in INSTALL.md.
 
+## #PRNUM: Run the factory unattended on a schedule
+
+New `factory/bin/unattended` runs one headless `claude -p "/factory run"` for
+an OS scheduler to start: it takes a lock so only one unattended run goes at a
+time, fast-forwards the base branch, and logs the run to `factory/logs/`.
+
+### Manual steps
+
+- Add `/factory/logs/` to `.gitignore`.
+- Optional: schedule the script, as "Running unattended on a schedule" in
+  INSTALL.md shows.
+
 ## #PRNUM: Make update --check read the base from origin and honour update.off
 
 `factory/bin/update --check` now reads `factory/UPSTREAM` from
