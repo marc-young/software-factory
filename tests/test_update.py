@@ -1128,5 +1128,11 @@ class ManifestTest(unittest.TestCase):
         self.assertNotIn("factory/metrics.sh", self.paths)
 
 
+class ChangelogTest(unittest.TestCase):
+    def test_no_prnum_placeholder_heading(self):
+        left = [line for line in REAL_CHANGELOG.splitlines() if line.startswith("## #PRNUM:")]
+        self.assertEqual(left, [], "CHANGELOG.md still has #PRNUM headings: " + "; ".join(left))
+
+
 if __name__ == "__main__":
     unittest.main()

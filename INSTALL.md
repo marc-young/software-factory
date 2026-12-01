@@ -187,9 +187,11 @@ Use `### Manual steps` for everything else: removals, moves, settings outside
 `permissions.allow`, anything a human must judge. Each bullet is one action and
 says what to do and where. A bullet may go on over more lines indented by two
 spaces. A step on a gate-protected file (`.claude/settings.json`,
-`factory/config.json`) is done in a direct PR to the base branch. Write the PR
-number in the heading once the PR is open: `update` only reads headings of the
-form `## #<number>:`.
+`factory/config.json`) is done in a direct PR to the base branch. While the PR
+doesn't exist yet, write the heading `## #PRNUM: <title>`, and replace `#PRNUM`
+with the PR number once the PR is open: `update` only reads headings of the
+form `## #<number>:`. In the factory the builder does this right after it opens
+the PR, and a `## #PRNUM:` heading left in fails the checks.
 
 **`factory/checks.sh`.** Replace the placeholder with the project's real
 checks: install dependencies if a fresh worktree needs them, then lint,
