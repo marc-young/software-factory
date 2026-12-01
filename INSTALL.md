@@ -386,7 +386,9 @@ Then tell the user, in a few lines:
   This replaces any status line they already have. `"refreshInterval": 60`
   re-runs it every minute, which keeps `factory/limits.json` fresh while the
   orchestrator waits on subagents. The figures are only as fresh as their last
-  open Claude Code session.
+  open Claude Code session. Each session reports the figures from its own last
+  request, so an idle session sends old ones; the script keeps the newest
+  figure for each window, and an idle session can't overwrite a newer one.
 - What the automatic restart does, from the section below.
 
 ### Automatic restart after a limit

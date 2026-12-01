@@ -7,6 +7,13 @@ This file is not shipped: `factory/bin/update` reads it from the upstream
 commits it fetches and prints the manual steps of every entry that is new since
 the project's `factory/UPSTREAM`. See "Writing a changelog entry" in INSTALL.md.
 
+## #PRNUM: Keep the newest limit figures when several sessions are open
+
+`factory/bin/statusline` now merges each session's figures into
+`factory/limits.json` instead of overwriting it, keeping the newest figure for
+each window, so an idle session's old figures no longer replace current ones
+on the dashboard and in `resume-at`.
+
 ## #PRNUM: Make health skip runs from before a merged fix
 
 Plain `factory/bin/health` (and `--json`) now counts a pattern that has a

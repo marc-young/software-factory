@@ -145,7 +145,8 @@ Above the board, a limits panel shows your 5-hour and weekly usage, when each
 resets, and whether you're blocked. It reads `factory/limits.json`, which
 `factory/bin/statusline` writes when you set it as Claude Code's `statusLine`
 (see the hand-over step in [`INSTALL.md`](INSTALL.md)). The figures are as
-fresh as your last active Claude Code session.
+fresh as your last active Claude Code session. With several sessions open, the
+newest figures win, so an idle session can't overwrite them with old ones.
 
 A project's optional `factory/metrics.sh` adds metric chips to cards, a totals
 strip under the limits panel and a Metrics section in the drawer (see
