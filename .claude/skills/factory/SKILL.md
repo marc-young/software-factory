@@ -27,7 +27,7 @@ intake (opus)      → ACCEPT (scope possibly changed) | NEEDS-INFO | REJECT, po
 route (script)     → reviewers + models from risk/surfaces via config.json merged with config.local.json
 worktree           → factory/<job-id> from origin/<base>
 spec-writer (opus) → spec.md
-builder (opus)     → commits; the first push opens a draft PR "Closes #<n>"
+builder (opus)     → commits; job advance … gate pushes and opens the draft PR "Closes #<n>"
 gate (script)      → checks.sh; FAIL → builder gets the log, no reviewers spawned
 reviewers (routed) → parallel, WAIT FOR ALL; CHANGES → builder → gate → reviewers
 approver (opus)    → APPROVE: sync origin/<base>, gate, gh pr merge
@@ -158,7 +158,8 @@ gate's `round-<N-1>/checks.md`, the reviews in `round-<N-1>/`, or
 `feedback-<k>.md`. When it returns, read `build.md`'s first line:
 
 - `STATUS: READY (round <N>)`: `factory/bin/job advance <id> gate`, then go to
-  **gate**. If `advance` refuses (nothing pushed, no PR, a dirty tree), resume
+  **gate**. If `advance` refuses (wrong branch, a dirty tree, no commits, a
+  failed push or `gh` call), resume
   the builder once with the refusal. If it refuses again, stop this job and tell
   the user.
 - `STATUS: BLOCKED (round <N>)`: `factory/bin/job advance <id> needs-human`.
@@ -174,7 +175,7 @@ gate's `round-<N-1>/checks.md`, the reviews in `round-<N-1>/`, or
 - FAIL: `factory/bin/job advance <id> build`. If it refuses because this was the
   last round, `factory/bin/job advance <id> needs-human` instead. Otherwise
   resume the builder for the next round with
-  `The gate failed: read round-<N-1>/checks.md and checks.log, fix it, push, and update build.md.`
+  `The gate failed: read round-<N-1>/checks.md and checks.log, fix it, and update build.md.`
   No reviewer runs on a failing build.
 
 **review.** Spawn every reviewer in `job.json` `agents.reviewers` **in one
@@ -192,7 +193,7 @@ every reviewer has finished:
   `<header> PR: #<pr>. Final round: <N>.`
 - any CHANGES: `factory/bin/job advance <id> build` (or `needs-human` when it
   refuses because this was the last round), then resume the builder:
-  `Round <N-1> reviews are in round-<N-1>/. Address every VERDICT: CHANGES, push, and update build.md for round <N>.`
+  `Round <N-1> reviews are in round-<N-1>/. Address every VERDICT: CHANGES, and update build.md for round <N>.`
 
 **approve.** When the approver returns, read `decision.md`'s first line (if
 `decision.md` is missing, apply the missing-file rule):
@@ -356,7 +357,7 @@ new feature, ask.
 
   It saves `feedback-<k>.md` and starts the next round with a fresh round
   budget. Go to **build** with
-  `The user gave feedback: read feedback-<k>.md and address it, push, and update build.md for round <N>.`
+  `The user gave feedback: read feedback-<k>.md and address it, and update build.md for round <N>.`
   and continue like any job.
 - **Rejecting or benching a `needs-info` or `needs-human` job**: pass their
   reason verbatim on stdin:
@@ -396,6 +397,7 @@ new feature, ask.
 - `factory/bin/health propose --upstream` is run only by a human: it files in
   software-factory's repo. Never run it, even though the allowlist would let
   you.
-- Agents push only their `factory/<job-id>` branch. Merges happen only through
+- The factory pushes only the job's `factory/<job-id>` branch, through
+  `factory/bin/job`. Merges happen only through
   `factory/bin/job merge`, which uses `gh pr merge`. The factory never deploys.
 - One PR per issue, at most `max_rounds` rounds per job.

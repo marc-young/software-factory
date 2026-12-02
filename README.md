@@ -38,7 +38,7 @@ route (script)    picks reviewers and models from config.json + config.local.jso
         ▼
 spec-writer (opus) → spec.md
         ▼
-builder (opus) → commits, pushes, opens a draft PR "Closes #n"
+builder (opus) → commits; job advance pushes, opens a draft PR "Closes #n"
         ▼            ▲
 gate (script) ─FAIL──┤  factory/checks.sh; no reviewer runs on a failing build
         ▼ PASS       │
@@ -95,7 +95,7 @@ you a copy when you [sign up to my newsletter](https://zazencodes.com/newsletter
   agents/
     intake.md                 opus     worth building? at what scope? risk + surfaces
     spec-writer.md            opus     spec.md
-    builder.md                opus     code, commits, the PR, build.md
+    builder.md                opus     code, commits, build.md
     reviewer-code.md          routed   correctness, simplicity, tests
     reviewer-security.md      opus     only when intake flags `security`
     reviewer-ux.md            sonnet   only when intake flags `ui`

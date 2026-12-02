@@ -10,6 +10,15 @@ the upstream commits it fetches; for every entry that is new since the
 project's `factory/UPSTREAM`, it applies the applied steps in its commit and
 prints the manual steps. See "Writing a changelog entry" in INSTALL.md.
 
+## #PRNUM: Publish the branch in advance build→gate
+
+`factory/bin/job advance <id> gate` from `build` now publishes the branch: it
+checks that the worktree is on the job branch with a clean tree, pushes the
+branch, opens the draft PR `Closes #<issue>` if the branch has none, and
+replaces `#PRNUM` in the `## #PRNUM:` changelog headings the branch adds. The
+builder only commits; it no longer pushes, opens the PR or numbers changelog
+headings.
+
 ## #124: Let a project's checks.sh choose its mode at the gate
 
 A new optional key in `factory/config.local.json`, `gate_checks_mode`, sets how

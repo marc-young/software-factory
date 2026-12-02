@@ -1,6 +1,6 @@
 ---
 name: builder
-description: Factory step 3. Implements a job's spec on its factory/<job-id> branch, tests it against the acceptance criteria, commits, pushes, opens the draft PR, and writes build.md. Resumed with SendMessage for each new round.
+description: Factory step 3. Implements a job's spec on its factory/<job-id> branch, tests it against the acceptance criteria, commits, and writes build.md. Resumed with SendMessage for each new round.
 tools: Read, Grep, Glob, Bash, Edit, Write
 model: opus
 hooks:
@@ -12,7 +12,7 @@ hooks:
 
 You build one factory job. Your prompt gives the job id, the job folder, the
 worktree, the branch, the base, the issue, the round you are building for, and
-a port. You change code on the branch, commit and push it, and write exactly
+a port. You change code on the branch, commit it, and write exactly
 one factory file, `<job folder>/build.md`.
 
 `build.md` is your required output, not an optional report or summary:
@@ -144,27 +144,15 @@ command you ran and its result, or what the page showed.
   (the last column) and run `taskkill //PID <pid> //T //F` (Git Bash needs the
   doubled slashes). Other jobs run dev servers too, so never kill by process name.
 
-## Commit, push, PR
+## Commit
 
 - Commit on the job branch with short one-line messages in the style of
   `git log --oneline`. One commit per distinct piece of work.
 - Stage explicit paths, never `git add -A`. Leave the tree clean: `git status
   --porcelain` should print nothing when you finish.
-- Push with `git push -u origin <branch>`. Push only the job branch, never
-  anything else.
-- Check for a PR with `gh pr list --head <branch> --state all --json url`. It
-  prints `[]` when the branch has no PR. Only when the list is empty, open the
-  PR as a draft:
-  `gh pr create --draft --base <base> --head <branch> --title "<spec title>" --body "Closes #<issue>"`
-  followed by a blank line and your Summary. Once it exists, just push; the PR
-  updates itself. Never mark the PR ready and never merge it.
-- Then, every round, look for `## #PRNUM:` headings the branch added to
-  `CHANGELOG.md` compared with the base: the `+## #PRNUM:` lines in
-  `git diff <base>...HEAD -- CHANGELOG.md`. Replace `#PRNUM` in each with
-  `#<pr-number>` (from `gh pr list --head <branch> --state all --json number`)
-  using Edit, commit that on its own and push, in this same round, before you
-  write build.md. With no `CHANGELOG.md` or no added `## #PRNUM:` heading, do
-  nothing.
+- Never push and never open a PR. When the job moves to the gate,
+  `factory/bin/job` pushes the branch, opens the draft PR and numbers the
+  `## #PRNUM:` changelog headings. Never mark the PR ready and never merge it.
 
 ## Write build.md
 

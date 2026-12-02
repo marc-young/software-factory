@@ -39,7 +39,7 @@ intake (opus)      → ACCEPT (scope possibly changed) | NEEDS-INFO | REJECT, po
 route (script)     → reviewers + models from risk/surfaces via config.json merged with config.local.json
 worktree           → factory/<job-id> from origin/main
 spec-writer (opus) → spec.md
-builder            → commits; first round pushes + opens draft PR "Closes #<n>"
+builder            → commits; job advance … gate pushes + opens draft PR "Closes #<n>"
 gate (script)      → checks.sh; FAIL → builder gets the log, no reviewers spawned
 reviewers (routed) → parallel, WAIT FOR ALL; CHANGES → builder → gate → reviewers (max rounds)
 approver (opus)    → APPROVE: sync origin/main, gate if that changed it, gh pr merge
@@ -144,6 +144,9 @@ checkout is never touched. Before merging, the branch is synced with `main` and
 gated again, because another job may have merged since it was tested. When the
 sync changes nothing and the round's gate passed that exact commit, the gate is
 skipped and `merge-checks.md` says so; `merge_gate: "always"` restores the re-run.
+`advance build → gate` pushes the branch, opens the draft PR and numbers the
+`#PRNUM` changelog headings, because these are deterministic steps on a branch
+the script has just checked, and doing them in the script means no agent pushes.
 
 **You approve by merging.** The approver merges what it would merge itself and
 escalates the rest with a specific question. An escalated PR is ready for
@@ -359,7 +362,7 @@ triages its own issues.
   prompt. Intake, which reads it first, has no shell.
 - Fixes the factory proposes for itself are labelled `factory:proposed` only.
   Only a human adds `factory` to build one.
-- Agents push only `factory/*` branches. Only `factory/bin/job merge` merges,
+- No agent pushes: `factory/bin/job` pushes only `factory/*` branches. Only `factory/bin/job merge` merges,
   through `gh pr merge`. The factory never deploys.
 - One PR per issue; at most `max_rounds` build rounds per job before a human
   is asked.
