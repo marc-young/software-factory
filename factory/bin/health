@@ -2,7 +2,8 @@
 """Flag agent failures that repeat across jobs, and file or apply proposed fixes for them.
 
 Usage: health [--last <n>] [--json] [--all] | health proposals | health propose <diagnosis>
-       | health propose --upstream <diagnosis> | health apply <diagnosis> [--yes] | health rules
+       | health propose --upstream <diagnosis> | health apply <diagnosis> [--yes] | health mode <diagnosis>
+       | health rules
 
 Adds up the failures in each job's agent-runs.json and files over the last <n>
 jobs (default: `window` in the `health` config block, or 30), per agent/model
@@ -50,6 +51,12 @@ shows the diff and asks before it writes the files and commits them on the
 current branch (--yes skips the question). It never calls gh. `propose` and
 `apply` are the only subcommands that write anything.
 
+`mode` makes apply's checks of a diagnosis that don't depend on the repo's
+state (the scope, the fences and the targets) and prints APPLY when its
+`## Local change` has fenced blocks, or MANUAL when it has none, so a human
+makes the fix by hand as its `## Fix` says. It dies with apply's message on
+anything else. It reads the diagnosis only, and never runs git or gh.
+
 `rules` checks each local rule against its diagnosis's prediction. It finds
 every `<!-- factory-rule: <id> -->` line in factory/local/*.md, takes the rule's
 start from the committer time of the oldest commit that added the marker under
@@ -90,7 +97,8 @@ FACTORY = Path(__file__).resolve().parents[1]
 REPO = FACTORY.parent
 DEFAULTS = {"window": 30, "min_count": 3, "min_jobs": 2, "max_open_proposals": 2}
 USAGE = ("health [--last <n>] [--json] [--all] | health proposals | health propose <diagnosis>"
-         " | health propose --upstream <diagnosis> | health apply <diagnosis> [--yes] | health rules")
+         " | health propose --upstream <diagnosis> | health apply <diagnosis> [--yes] | health mode <diagnosis>"
+         " | health rules")
 KINDS = ("no-result", "abnormal-end", "verdict-mismatch", "denials", "tool-errors", "looked-at-nothing",
          "gate-fail", "escapes")
 PATTERN_RE = re.compile(r"([a-z0-9-]+/[a-z0-9?-]+) (" + "|".join(KINDS) + ")")
@@ -490,7 +498,8 @@ def propose_upstream(path):
 
 
 def local_blocks(path, lines):
-    """[(target, content)] from the fenced blocks of a ## Local change section. Prose outside them is ignored."""
+    """[(target, content)] from the fenced blocks of a ## Local change section, or [] when it has none. Prose
+    outside them is ignored."""
     blocks, fence = [], None
     for line in lines:
         if fence is None:
@@ -508,9 +517,29 @@ def local_blocks(path, lines):
             content.append(line)
     if fence is not None:
         die(f"{path}: the {fence} {target} block in ## Local change has no closing {fence}")
-    if not blocks:
-        die(f"{path}: ## Local change has no fenced block, so there is nothing to apply; read ## Fix")
     return blocks
+
+
+def project_blocks(path):
+    """(diagnosis, blocks) of a SCOPE: project diagnosis whose every block has a target apply allows; blocks
+    is [] when ## Local change has no fenced block. Dies on anything else. Reads the diagnosis only."""
+    diag = read_diagnosis(path)
+    if diag["scope"] != "project":
+        die(f"{path} is SCOPE: factory, a fix for the factory to build; file it with health propose {path}")
+    blocks = local_blocks(path, diag["local"])
+    for target, _ in blocks:
+        if target != LOCAL_CONFIG and not LOCAL_RULE_RE.fullmatch(target):
+            die(f"{path}: {target!r} can't be applied; a block may target only {LOCAL_CONFIG} "
+                f"or factory/local/<agent>.md")
+        if not (REPO / target).resolve().is_relative_to(FACTORY):
+            die(f"{path}: {target} resolves outside factory/")
+    return diag, blocks
+
+
+def mode(path):
+    """APPLY when health apply can apply the diagnosis, MANUAL when a human makes its fix by hand."""
+    _, blocks = project_blocks(path)
+    print("APPLY" if blocks else "MANUAL")
 
 
 def git(*args):
@@ -533,16 +562,9 @@ def read_target(target):
 
 
 def apply(path, yes):
-    diag = read_diagnosis(path)
-    if diag["scope"] != "project":
-        die(f"{path} is SCOPE: factory, a fix for the factory to build; file it with health propose {path}")
-    blocks = local_blocks(path, diag["local"])
-    for target, _ in blocks:
-        if target != LOCAL_CONFIG and not LOCAL_RULE_RE.fullmatch(target):
-            die(f"{path}: {target!r} can't be applied; a block may target only {LOCAL_CONFIG} "
-                f"or factory/local/<agent>.md")
-        if not (REPO / target).resolve().is_relative_to(FACTORY):
-            die(f"{path}: {target} resolves outside factory/")
+    diag, blocks = project_blocks(path)
+    if not blocks:
+        die(f"{path}: ## Local change has no fenced block, so there is nothing to apply; read ## Fix")
     marker = f"<!-- factory-rule: {Path(path).stem} -->"
     changes = []
     for target, content in blocks:
@@ -699,6 +721,11 @@ def main(argv):
         if len(argv) - 1 - len(rest) > 1 or len(rest) != 1 or rest[0].startswith("-"):
             die(f"apply needs one diagnosis file and an optional --yes; usage: {USAGE}")
         apply(rest[0], "--yes" in argv[1:])
+        return
+    if argv[:1] == ["mode"]:
+        if len(argv) != 2 or argv[1].startswith("-"):
+            die(f"mode needs one diagnosis file; usage: {USAGE}")
+        mode(argv[1])
         return
     if argv[:1] == ["rules"]:
         if len(argv) != 1:
