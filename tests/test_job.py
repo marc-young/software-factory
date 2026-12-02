@@ -813,5 +813,159 @@ class MergeGateTest(FactoryTreeTest):
         self.assertTrue(self.ran.exists(), "checks.sh didn't run")
 
 
+class PublishTest(FactoryTreeTest):
+    """`job advance <job> gate` from build pushes the branch, opens the draft PR and numbers #PRNUM headings."""
+
+    SUMMARY = "- Adds app.py.\n- Prints hi."
+
+    def setUp(self):
+        super().setUp()
+        tmp = self.factory.parent
+        self.origin = tmp / "origin.git"
+        self.calls = tmp / "gh-calls.jsonl"
+        self.open_prs = tmp / "open-prs.json"
+        self.open_prs.write_text("[]", encoding="utf-8")
+        self.init_repo()
+        self.git("branch", "-M", "main")
+        self.git("config", "user.name", "t")
+        self.git("config", "user.email", "t@t")
+        self.git("config", "commit.gpgsign", "false")
+        (tmp / "CHANGELOG.md").write_text("# Changelog\n\n## #3: Old entry\n\n- Old.\n", encoding="utf-8")
+        self.git("add", "CHANGELOG.md")
+        self.git("commit", "-q", "-m", "add changelog")
+        self.git("init", "-q", "--bare", str(self.origin))
+        self.git("remote", "add", "origin", str(self.origin))
+        self.git("push", "-q", "origin", "main")
+
+        self.make_job("001-fixture", stage="build", round=1)
+        d = self.jobs / "001-fixture"
+        (d / "round-1").mkdir()
+        (d / "spec.md").write_text("# Add the app\n\n## Summary\n- x\n", encoding="utf-8")
+        (d / "build.md").write_text(f"STATUS: READY (round 1)\n\n# Build: Add the app\n\n## Summary\n{self.SUMMARY}\n\n"
+                                    "## Changes\n- app.py\n", encoding="utf-8")
+        self.worktree = Path(self.read_job("001-fixture")["worktree"])
+        self.git("worktree", "add", "-q", "-b", "factory/001-fixture", str(self.worktree), "main")
+        (self.worktree / "app.py").write_text("print('hi')\n", encoding="utf-8")
+        self.wt_git("add", "app.py")
+        self.wt_git("commit", "-q", "-m", "add app")
+        self.fake_pr_gh()
+
+    def wt_git(self, *args):
+        return subprocess.run(["git", *args], cwd=self.worktree, capture_output=True, text=True, check=True)
+
+    def fake_pr_gh(self):
+        """A stand-in `gh`: `pr list` prints open-prs.json, `pr create` prints PR 7's url; every call is logged."""
+        script = self.factory.parent / "gh.py"
+        script.write_text(
+            "import json, sys\n"
+            "args = sys.argv[1:]\n"
+            f"with open({self.calls.as_posix()!r}, 'a', encoding='utf-8') as f:\n"
+            "    f.write(json.dumps(args) + '\\n')\n"
+            "if args[:2] == ['pr', 'list']:\n"
+            f"    print(open({self.open_prs.as_posix()!r}, encoding='utf-8').read())\n"
+            "elif args[:2] == ['pr', 'create']:\n"
+            "    print('https://github.com/o/r/pull/7')\n"
+            "else:\n"
+            "    sys.exit(f'fake gh: unexpected {args}')\n", encoding="utf-8")
+        self.env["FACTORY_GH"] = str(script)
+
+    def gh_calls(self):
+        if not self.calls.exists():
+            return []
+        return [json.loads(line) for line in self.calls.read_text(encoding="utf-8").splitlines()]
+
+    def origin_head(self):
+        res = subprocess.run(["git", "--git-dir", str(self.origin), "rev-parse", "--verify", "-q",
+                              "refs/heads/factory/001-fixture"], capture_output=True, text=True)
+        return res.stdout.strip() or None
+
+    def head(self):
+        return self.wt_git("rev-parse", "HEAD").stdout.strip()
+
+    def set_pr(self, number):
+        job = self.read_job("001-fixture")
+        job["pr"], job["pr_url"] = number, f"https://github.com/o/r/pull/{number}"
+        (self.jobs / "001-fixture" / "job.json").write_text(json.dumps(job, indent=2) + "\n", encoding="utf-8")
+
+    def advance(self):
+        return self.run_bin("job", "advance", "001-fixture", "gate")
+
+    def assert_moved(self, res):
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertEqual(self.read_job("001-fixture")["stage"], "gate")
+        self.assertEqual(self.origin_head(), self.head())
+
+    def assert_refused(self, res, text):
+        self.assertNotEqual(res.returncode, 0)
+        self.assertTrue(res.stderr.startswith("job:"), res.stderr)
+        self.assertIn(text, res.stderr)
+        self.assertEqual(self.read_job("001-fixture")["stage"], "build")
+        self.assertIsNone(self.origin_head())
+        self.assertEqual(self.gh_calls(), [])
+
+    def test_first_round_pushes_and_opens_draft_pr(self):
+        res = self.advance()
+        self.assert_moved(res)
+        creates = [c for c in self.gh_calls() if c[:2] == ["pr", "create"]]
+        self.assertEqual(len(creates), 1, self.gh_calls())
+        args = creates[0]
+        self.assertIn("--draft", args)
+        self.assertEqual(args[args.index("--base") + 1], "main")
+        self.assertEqual(args[args.index("--head") + 1], "factory/001-fixture")
+        self.assertEqual(args[args.index("--title") + 1], "Add the app")
+        self.assertEqual(args[args.index("--body") + 1], f"Closes #1\n\n{self.SUMMARY}")
+        job = self.read_job("001-fixture")
+        self.assertEqual(job["pr"], 7)
+        self.assertEqual(job["pr_url"], "https://github.com/o/r/pull/7")
+
+    def test_prnum_heading_gets_the_pr_number(self):
+        changelog = self.worktree / "CHANGELOG.md"
+        changelog.write_text("# Changelog\n\n## #PRNUM: New entry\n\n- New.\n\n## #3: Old entry\n\n- Old.\n",
+                             encoding="utf-8")
+        self.wt_git("add", "CHANGELOG.md")
+        self.wt_git("commit", "-q", "-m", "add changelog entry")
+        builder = self.head()
+
+        self.assert_moved(self.advance())
+        text = changelog.read_text(encoding="utf-8")
+        self.assertIn("## #7: New entry\n", text)
+        self.assertIn("## #3: Old entry\n", text)
+        self.assertNotIn("PRNUM", text)
+        self.assertEqual(self.wt_git("rev-parse", "HEAD~1").stdout.strip(), builder)
+        files = self.wt_git("diff-tree", "--no-commit-id", "--name-only", "-r", "HEAD").stdout.split()
+        self.assertEqual(files, ["CHANGELOG.md"])
+        self.assertEqual(self.wt_git("status", "--porcelain").stdout, "")
+
+    def test_later_round_with_pr_pushes_without_gh(self):
+        self.set_pr(5)
+        self.assert_moved(self.advance())
+        self.assertEqual(self.gh_calls(), [])
+        self.assertEqual(self.read_job("001-fixture")["pr"], 5)
+
+    def test_open_pr_from_branch_is_recorded(self):
+        self.open_prs.write_text(json.dumps([{"number": 9, "url": "https://github.com/o/r/pull/9"}]),
+                                 encoding="utf-8")
+        self.assert_moved(self.advance())
+        self.assertEqual([c[:2] for c in self.gh_calls()], [["pr", "list"]])
+        job = self.read_job("001-fixture")
+        self.assertEqual((job["pr"], job["pr_url"]), (9, "https://github.com/o/r/pull/9"))
+
+    def test_dirty_tree_refuses(self):
+        (self.worktree / "app.py").write_text("print('changed')\n", encoding="utf-8")
+        self.assert_refused(self.advance(), "uncommitted changes")
+
+    def test_wrong_branch_refuses(self):
+        self.wt_git("checkout", "-q", "-b", "other")
+        self.assert_refused(self.advance(), "factory/001-fixture")
+
+    def test_no_summary_refuses_before_opening_pr(self):
+        (self.jobs / "001-fixture" / "build.md").write_text("STATUS: READY (round 1)\n\n# Build\n", encoding="utf-8")
+        res = self.advance()
+        self.assertNotEqual(res.returncode, 0)
+        self.assertIn("## Summary", res.stderr)
+        self.assertEqual(self.read_job("001-fixture")["stage"], "build")
+        self.assertEqual([c[:2] for c in self.gh_calls()], [["pr", "list"]])
+
+
 if __name__ == "__main__":
     unittest.main()

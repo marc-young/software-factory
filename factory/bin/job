@@ -3,8 +3,8 @@
 
 Every stage change goes through `advance`, which checks the files that justify
 it and refuses anything else. GitHub side effects that belong to a transition
-(labels, comments, the worktree, the merge) happen here too, so the
-orchestrator never improvises them.
+(labels, comments, the worktree, pushing the job branch, the draft PR, the
+merge) happen here too, so the orchestrator never improvises them.
 
 Usage:
   job queue                      what /factory run should do with each labeled issue
@@ -825,6 +825,41 @@ def check_reviews_done(job):
     require(not bad, f"first line isn't a verdict in review-{bad[0]}.md" if bad else "")
 
 
+def publish(job):
+    """Push the job branch, open its draft PR if it has none, and number the branch's #PRNUM changelog headings."""
+    d = job_dir(job["id"])
+    git(job, "push", "-u", "origin", job["branch"])
+    if not job["pr"]:
+        prs = gh_json("pr", "list", "--head", job["branch"], "--state", "open", "--json", "number,url")
+        require(len(prs) <= 1, f"expected one open PR from {job['branch']}, found {len(prs)}")
+        if not prs:
+            spec = d / "spec.md"
+            title = re.search(r"^# (.+)$", spec.read_text(), re.M) if spec.exists() else None
+            require(title, "spec.md has no `# ` title heading for the PR")
+            summary = section(d / "build.md", "Summary")
+            require(summary, "build.md has no `## Summary` for the PR body")
+            out = gh("pr", "create", "--draft", "--base", BASE, "--head", job["branch"],
+                     "--title", title[1].strip(), "--body", f"Closes #{job['issue']}\n\n{summary}")
+            url = out.strip().splitlines()[-1].strip() if out.strip() else ""
+            m = re.search(r"/pull/(\d+)$", url)
+            require(m, f"`gh pr create` printed no PR url: {out.strip()!r}")
+            prs = [{"number": int(m[1]), "url": url}]
+        job["pr"], job["pr_url"] = prs[0]["number"], prs[0]["url"]
+
+    diff = git(job, "diff", f"origin/{BASE}...HEAD", "--", "CHANGELOG.md").stdout
+    added = {line[1:].rstrip("\r") for line in diff.splitlines() if line.startswith("+## #PRNUM:")}
+    if added:
+        path = Path(job["worktree"]) / "CHANGELOG.md"
+        with open(path, encoding="utf-8", newline="") as f:
+            lines = f.read().splitlines(keepends=True)
+        lines = [line.replace("#PRNUM", f"#{job['pr']}", 1) if line.rstrip("\r\n") in added else line
+                 for line in lines]
+        with open(path, "w", encoding="utf-8", newline="") as f:
+            f.write("".join(lines))
+        git(job, "commit", "-q", "-m", "Set the PR number in the changelog entry", "--", "CHANGELOG.md")
+        git(job, "push", "origin", job["branch"])
+
+
 def next_round(job):
     job["round"] += 1
     round_dir(job).mkdir(exist_ok=True)
@@ -887,18 +922,17 @@ def advance(job, stage):
 
     elif old == "build" and stage == "gate":
         require_build_status(job, "READY")
+        current = git(job, "branch", "--show-current").stdout.strip()
+        require(current == job["branch"], f"the worktree is on {current or 'a detached HEAD'}, not {job['branch']}")
         require(not git(job, "status", "--porcelain").stdout.strip(), "the worktree has uncommitted changes")
         require(int(git(job, "rev-list", "--count", f"origin/{BASE}..HEAD").stdout) > 0,
                 f"{job['branch']} has no commits on top of origin/{BASE}")
+        publish(job)
         git(job, "fetch", "origin", job["branch"], check=False)
         head = git(job, "rev-parse", "HEAD").stdout.strip()
         res = git(job, "rev-parse", f"origin/{job['branch']}", check=False)
         remote = res.stdout.strip() if res.returncode == 0 else ""
         require(head == remote, f"{job['branch']} isn't pushed: local {head[:7]}, origin {remote[:7] or 'missing'}")
-        if not job["pr"]:
-            prs = gh_json("pr", "list", "--head", job["branch"], "--state", "open", "--json", "number,url")
-            require(len(prs) == 1, f"expected one open PR from {job['branch']}, found {len(prs)}")
-            job["pr"], job["pr_url"] = prs[0]["number"], prs[0]["url"]
 
     elif old == "build":  # → needs-human
         require_build_status(job, "BLOCKED")
