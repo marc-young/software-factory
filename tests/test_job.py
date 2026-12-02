@@ -720,6 +720,49 @@ class QueueWorktreeCleanupTest(FactoryTreeTest):
         self.assertEqual(self.git("branch", "--list", "factory/001-fixture").stdout, "")
 
 
+class QueueOpenIssuesTest(FactoryTreeTest):
+    """`job queue` lists open queue issues from the paginated REST issues endpoint, without PRs."""
+
+    def setUp(self):
+        super().setUp()
+        self.write_local_config({"concurrency": 4})  # so every issue gets a `new` row, not `hold`
+
+    def queue_rows(self):
+        res = self.run_bin("job", "queue")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        return [line.split("\t") for line in res.stdout.splitlines()]
+
+    def test_new_row_for_each_issue(self):
+        self.fake_gh([{"number": 4, "title": "Four"}, {"number": 7, "title": "Seven"}])
+        rows = self.queue_rows()
+        new = [(r[1], r[-1]) for r in rows if r[0] == "new"]
+        self.assertIn(("4", "Four"), new, rows)
+        self.assertIn(("7", "Seven"), new, rows)
+
+    def test_pull_request_gives_no_row(self):
+        self.fake_gh([{"number": 4, "title": "Four"},
+                      {"number": 9, "title": "A PR", "pull_request": {"url": "x"}}])
+        rows = self.queue_rows()
+        self.assertIn("4", [r[1] for r in rows], rows)
+        self.assertNotIn("9", [r[1] for r in rows], rows)
+
+    def test_issues_from_both_pages(self):
+        self.fake_gh(None, pages=[[{"number": 4, "title": "Four"}], [{"number": 120, "title": "Later"}]])
+        rows = self.queue_rows()
+        new = [r[1] for r in rows if r[0] == "new"]
+        self.assertIn("4", new, rows)
+        self.assertIn("120", new, rows)
+
+    def test_call_filters_by_label_and_state_and_paginates(self):
+        self.fake_gh([])
+        self.queue_rows()
+        calls = (self.factory.parent / "gh-calls.jsonl").read_text(encoding="utf-8").splitlines()
+        args = next(a for a in map(json.loads, calls) if a[:2] == ["api", "repos/{owner}/{repo}/issues"])
+        self.assertIn(["-f", "labels=factory"], [args[i:i + 2] for i in range(len(args))])
+        self.assertIn(["-f", "state=open"], [args[i:i + 2] for i in range(len(args))])
+        self.assertIn("--paginate", args)
+
+
 class MergeGateTest(FactoryTreeTest):
     """`job merge` skips the merge gate only when syncing with the base changes nothing."""
 
