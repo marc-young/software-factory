@@ -65,10 +65,36 @@ EOF
 
 echo "== tests"
 # Any unittest files under tests/ (test_*.py). Bytecode off: nothing written to the worktree.
-if [ -d tests ]; then
-  PYTHONDONTWRITEBYTECODE=1 "$PY" -m unittest discover -s tests -t .
-else
+# FACTORY_CHECKS is unset for the gate and the merge gate, "full" for reruns and "fast" for the
+# builder and its Stop hook. Anything but "fast" runs the whole suite.
+mode="${FACTORY_CHECKS:-full}"
+if [ ! -d tests ]; then
   echo "no tests/ folder, skipped"
+elif [ "$mode" = fast ]; then
+  # Fast mode: only the test modules for the files this branch changes, so the run stays well
+  # under the 180 s cap on a subagent's foreground Bash call. The gate runs everything.
+  base=$(git merge-base HEAD origin/main 2>/dev/null || git rev-parse HEAD)
+  mods=$( { git diff --name-only "$base"; git ls-files --others --exclude-standard; } | sort -u |
+    while read -r f; do
+      case "$f" in
+        tests/test_*.py) echo "tests.$(basename "$f" .py)" ;;
+        tests/*.py) echo ALL ;;                       # a shared helper such as factory_tree.py
+        factory/bin/factory_config.py) echo tests.test_config ;;
+        factory/bin/job) echo tests.test_job; echo tests.test_next ;;
+        factory/bin/*) n=$(basename "$f"); n=${n%.py}; n=${n//-/_}
+                       if [ -f "tests/test_$n.py" ]; then echo "tests.test_$n"; fi ;;
+      esac
+    done | sort -u)
+  if printf '%s\n' "$mods" | grep -qx ALL; then
+    PYTHONDONTWRITEBYTECODE=1 "$PY" -m unittest discover -s tests -t .
+  elif [ -n "$mods" ]; then
+    # shellcheck disable=SC2086
+    PYTHONDONTWRITEBYTECODE=1 "$PY" -m unittest $mods
+  else
+    echo "fast mode: no test module covers the changed files, skipped (the gate runs the full suite)"
+  fi
+else
+  PYTHONDONTWRITEBYTECODE=1 "$PY" -m unittest discover -s tests -t .
 fi
 
 echo "All checks passed."
