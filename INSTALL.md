@@ -356,7 +356,10 @@ and write a `SCOPE: project` diagnosis. `factory/bin/health apply <diagnosis>`
 appends its diagnosed rule to `factory/local/<agent>.md` or merges its keys
 into `factory/config.local.json`, after showing the diff and asking, and
 commits on the current branch. Run it on the base branch, or open a direct PR
-from the branch you run it on. Later, `factory/bin/health rules` shows whether
+from the branch you run it on. A diagnosis with no fenced block under
+`## Local change` (a `checks.sh` fix, for example) is reported as a fix to make
+by hand, as `factory/bin/health mode` decides: make the change its `## Fix`
+describes yourself. Later, `factory/bin/health rules` shows whether
 each applied rule met its diagnosis's prediction since its commit.
 
 A `SCOPE: factory` diagnosis fixes files shipped from software-factory. In an

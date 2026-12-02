@@ -234,11 +234,14 @@ them, and they hold no concurrency slot.
    `SCOPE: project`, run `factory/bin/health propose <path>` and relay its
    line. When the line says the fix belongs upstream (in an install), relay
    that, and tell the user they can file it upstream themselves with
-   `factory/bin/health propose --upstream <path>`; never run it. Report each
-   `SCOPE: project` diagnosis as `apply with factory/bin/health apply <path>`,
-   and never run `apply`. Report `FIX: none` diagnoses by path.
+   `factory/bin/health propose --upstream <path>`; never run it. For each
+   `SCOPE: project` diagnosis, run `factory/bin/health mode <path>`. Report
+   `APPLY` as `apply with factory/bin/health apply <path>` and `MANUAL` as
+   `make by hand: see ## Fix in <path>`. When `mode` fails, relay its error
+   line and the path. Never run `apply`. Report `FIX: none` diagnoses by path.
 6. Finish with one line per pattern: what was filed, which local fix waits
-   for a human to apply, or why nothing was.
+   for a human to apply, which one waits for a human to make by hand, or why
+   nothing was.
 
 ## /factory <anything>
 

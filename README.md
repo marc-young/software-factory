@@ -114,7 +114,7 @@ factory/
   bin/resume-at               limits.json → when to resume after a limit (cron time)
   bin/unattended              one scheduled, headless /factory run under a lock; logs → logs/
   bin/update                  merges a new software-factory version on a branch; --check files an update issue; --pr opens a PR
-  bin/health                  agent-runs.json across jobs → agent failures that repeat, counting a pattern with a merged fix only after the fix (--all counts everything); proposals lists, propose files a fix, propose --upstream files it upstream, rules checks each local rule against its prediction
+  bin/health                  agent-runs.json across jobs → agent failures that repeat, counting a pattern with a merged fix only after the fix (--all counts everything); proposals lists, propose files a fix, propose --upstream files it upstream, mode says whether apply can apply a local fix or a human makes it by hand, rules checks each local rule against its prediction
   bin/factory_config.py       loads config.json merged with config.local.json
   dashboard.html              the board
   manifest.txt                the shipped files
