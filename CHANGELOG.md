@@ -10,7 +10,7 @@ the upstream commits it fetches; for every entry that is new since the
 project's `factory/UPSTREAM`, it applies the applied steps in its commit and
 prints the manual steps. See "Writing a changelog entry" in INSTALL.md.
 
-## #PRNUM: List the queue's open issues from the REST issues endpoint
+## #133: List the queue's open issues from the REST issues endpoint
 
 `job queue` now lists the open `factory` issues from
 `gh api repos/{owner}/{repo}/issues`, paginated and without pull requests,
