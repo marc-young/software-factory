@@ -166,8 +166,33 @@ class NextTest(FactoryTreeTest):
         [(action, prompt)] = self.actions(lines)
         self.assertEqual(action, f"SPAWN approver - approver-{ID}")
         self.assert_header(prompt)
-        self.assertTrue(prompt.endswith("PR: #5. Final round: 1."), prompt)
+        self.assertIn("PR: #5. Final round: 1. Job files: ", prompt)
         self.assertEqual(self.read_job(ID)["stage"], "approve")
+
+    def test_approver_prompt_lists_job_files_in_order(self):
+        self.review_job(2, {"security": PASS, "code": PASS})
+        for name in ("issue.md", "spec.md", "build.md", "feedback-1.md", "feedback-2.md", "feedback-10.md",
+                     "decision.md", "round-1/checks.md", "round-1/checks.log", "round-1/review-security.md",
+                     "round-1/review-code.md", "round-2/merge-checks.md"):
+            path = self.dir / name
+            path.parent.mkdir(exist_ok=True)
+            path.write_text("x\n", encoding="utf-8")
+        [(action, prompt)] = self.actions(self.next())
+        self.assertEqual(action, f"SPAWN approver - approver-{ID}")
+        self.assertTrue(prompt.endswith(
+            "PR: #5. Final round: 2. Job files: issue.md, spec.md, build.md, feedback-1.md, feedback-2.md, "
+            "feedback-10.md, round-1/checks.md, round-1/review-code.md, round-1/review-security.md, "
+            "round-2/review-code.md, round-2/review-security.md."), prompt)
+        self.assertNotIn("No feedback files.", prompt)
+
+    def test_approver_prompt_says_when_there_is_no_feedback(self):
+        self.review_job(1, {"code": PASS, "security": PASS})
+        (self.dir / "spec.md").write_text("x\n", encoding="utf-8")
+        [(action, prompt)] = self.actions(self.next())
+        self.assertEqual(action, f"SPAWN approver - approver-{ID}")
+        self.assertTrue(prompt.endswith(
+            "PR: #5. Final round: 1. Job files: spec.md, round-1/review-code.md, round-1/review-security.md. "
+            "No feedback files."), prompt)
 
     def test_reviewer_without_review_is_resumed_while_others_run(self):
         code, security = f"reviewer-code-{ID}-r1", f"reviewer-security-{ID}-r1"
