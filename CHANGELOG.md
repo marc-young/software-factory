@@ -10,7 +10,7 @@ the upstream commits it fetches; for every entry that is new since the
 project's `factory/UPSTREAM`, it applies the applied steps in its commit and
 prints the manual steps. See "Writing a changelog entry" in INSTALL.md.
 
-## #PRNUM: Add job next, which picks the orchestrator's next action
+## #128: Add job next, which picks the orchestrator's next action
 
 The orchestrator now follows `factory/bin/job next <id> [<name> [--limit]]`. It
 makes every deterministic move of a job (route, advance, gate, merge, sync) and
