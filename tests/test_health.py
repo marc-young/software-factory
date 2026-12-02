@@ -796,6 +796,98 @@ class ApplyTest(FactoryTreeTest):
         self.assertFalse(self.rule.exists())
 
 
+class ModeTest(FactoryTreeTest):
+    def setUp(self):
+        super().setUp()
+        self.init_repo()
+        self.git("config", "user.name", "t")
+        self.git("config", "user.email", "t@t")
+        self.git("config", "commit.gpgsign", "false")
+        self.env["FACTORY_GH"] = str(self.factory.parent / "no-gh.py")  # mode must never run it
+
+    def write_diagnosis(self, text):
+        path = self.factory / "health" / "diagnoses" / "2026-11-24-reviewer-code-no-result.md"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+        return str(path)
+
+    def tree(self):
+        """Every file under the temp repo with its bytes, and the commit count."""
+        root = self.factory.parent
+        files = {p: p.read_bytes() for p in root.rglob("*") if p.is_file() and ".git" not in p.parts}
+        return files, self.git("rev-list", "--all", "--count").stdout
+
+    def mode(self, *args):
+        before = self.tree()
+        res = self.run_bin("health", "mode", *args)
+        self.assertEqual(self.tree(), before)
+        return res
+
+    def test_apply(self):
+        cases = {
+            "rule": rule_block(),
+            "config": rule_block("factory/config.local.json", '{"merge_gate": "always"}\n'),
+            "both": rule_block() + "\n" + rule_block("factory/config.local.json", '{"merge_gate": "always"}\n'),
+        }
+        for name, local in cases.items():
+            with self.subTest(name):
+                res = self.mode(self.write_diagnosis(project_diagnosis(local)))
+                self.assertEqual((res.returncode, res.stdout, res.stderr), (0, "APPLY\n", ""))
+
+    def test_manual(self):
+        res = self.mode(self.write_diagnosis(project_diagnosis("Change factory/checks.sh by hand, as ## Fix says.")))
+        self.assertEqual((res.returncode, res.stdout, res.stderr), (0, "MANUAL\n", ""))
+
+    def test_fails_like_apply(self):
+        cases = {
+            "factory scope": diagnosis(),
+            "explicit factory scope": diagnosis(header={"SCOPE": "factory"}),
+            "fix none": diagnosis(header={"FIX": "none", "SCOPE": "project"},
+                                  sections={"Issue": None, "Local change": "None."}),
+            "no local change": diagnosis(header={"SCOPE": "project"}),
+            "unterminated": project_diagnosis(rule_block()[:-5]),
+            "no target": project_diagnosis("```\n" + RULE + "```\n"),
+            "same target twice": project_diagnosis(rule_block() + rule_block()),
+            "checks.sh": project_diagnosis(rule_block("factory/checks.sh", "exit 0\n")),
+            "rule and checks.sh": project_diagnosis(rule_block() + "\n" + rule_block("factory/checks.sh", "exit 0\n")),
+            "outside": project_diagnosis(rule_block("factory/local/../checks.sh")),
+        }
+        for name, text in cases.items():
+            with self.subTest(name):
+                path = self.write_diagnosis(text)
+                res = self.mode(path)
+                self.assertEqual(res.returncode, 1, res.stdout)
+                self.assertEqual(res.stdout, "")
+                self.assertTrue(res.stderr.startswith("health:"), res.stderr)
+                applied = self.run_bin("health", "apply", path, "--yes")
+                self.assertEqual(applied.returncode, 1)
+                self.assertEqual(res.stderr, applied.stderr)
+        res = self.mode(str(self.factory / "health" / "diagnoses" / "missing.md"))
+        self.assertEqual((res.returncode, res.stdout), (1, ""))
+        self.assertIn("can't be read", res.stderr)
+
+    def test_skips_state_checks(self):
+        # apply refuses these for the repo's state or the block's content; mode still says APPLY.
+        (self.factory.parent / "notes.txt").write_text("a\n", encoding="utf-8")
+        self.git("add", "notes.txt")
+        self.git("commit", "-q", "-m", "fixture")
+        (self.factory.parent / "notes.txt").write_text("b\n", encoding="utf-8")
+        res = self.mode(self.write_diagnosis(project_diagnosis(rule_block(text="No marker.\n"))))
+        self.assertEqual((res.returncode, res.stdout), (0, "APPLY\n"), res.stderr)
+
+    def test_bad_arguments(self):
+        path = self.write_diagnosis(project_diagnosis(rule_block()))
+        for args in ((), ("--yes",), (path, path), (path, "--yes"), ("-x",)):
+            with self.subTest(args=args):
+                res = self.mode(*args)
+                self.assertEqual((res.returncode, res.stdout), (1, ""))
+                self.assertIn("usage: health", res.stderr)
+                self.assertIn("health mode <diagnosis>", res.stderr)
+        res = self.run_bin("health", "bogus-arg")
+        self.assertEqual(res.returncode, 1)
+        self.assertIn("health mode <diagnosis>", res.stderr)
+
+
 RULE_ID = "2026-11-24-reviewer-code-no-result"
 PREDICTION = "`reviewer-code/sonnet no-result`: 6/37 (0.162) now, target 0.05, over 3 runs"
 COMMITTED = "2026-02-01T00:00:00Z"

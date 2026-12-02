@@ -347,7 +347,10 @@ diagnosis finds the cause in the project rather than in the factory
 overwrites. The gate fails any branch that touches that layer, so no job can
 build the fix: the diagnosis carries it as fenced blocks under
 `## Local change`, `health propose` refuses it, and a human applies it with
-`factory/bin/health apply`, which commits it on the current branch. The
+`factory/bin/health apply`, which commits it on the current branch. A
+diagnosis with no fenced block (a `checks.sh` fix, for example) is reported
+as a fix to make by hand, as `health mode` decides with `apply`'s own parsing,
+so `/factory diagnose` never points a human at an `apply` that would refuse. The
 diagnosis text comes from a model that read transcripts, so `apply` allows only
 those two kinds of target and never `checks.sh` (a `checks.sh` fix is described
 under `## Fix` for a human to make), refuses a dirty tree and a rule already
