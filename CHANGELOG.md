@@ -10,7 +10,7 @@ the upstream commits it fetches; for every entry that is new since the
 project's `factory/UPSTREAM`, it applies the applied steps in its commit and
 prints the manual steps. See "Writing a changelog entry" in INSTALL.md.
 
-## #PRNUM: Publish the branch in advance build→gate
+## #127: Publish the branch in advance build→gate
 
 `factory/bin/job advance <id> gate` from `build` now publishes the branch: it
 checks that the worktree is on the job branch with a clean tree, pushes the
