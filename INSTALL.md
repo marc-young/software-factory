@@ -190,8 +190,9 @@ spaces. A step on a gate-protected file (`.claude/settings.json`,
 `factory/config.json`) is done in a direct PR to the base branch. While the PR
 doesn't exist yet, write the heading `## #PRNUM: <title>`, and replace `#PRNUM`
 with the PR number once the PR is open: `update` only reads headings of the
-form `## #<number>:`. In the factory the builder does this right after it opens
-the PR, and a `## #PRNUM:` heading left in fails the checks.
+form `## #<number>:`. In the factory `factory/bin/job` does this when the job
+moves to the gate, right after it opens the PR, and a `## #PRNUM:` heading left
+in fails the checks.
 
 **`factory/checks.sh`.** Replace the placeholder with the project's real
 checks: install dependencies if a fresh worktree needs them, then lint,
