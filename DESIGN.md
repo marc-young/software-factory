@@ -299,7 +299,8 @@ prompt or routing change can be compared with it.
 **The factory doesn't approve changes to its own judges.** The approver
 escalates any change to how the factory judges or measures itself: the
 reviewer and approver definitions, the factory skill, `factory/bin/gate` and
-`factory/bin/route`, the move and agent-measurement code in `factory/bin/job`,
+`factory/bin/route`, the move and agent-measurement code in `factory/bin/job`
+and `job next`'s decision code there (the `Next` class and `unlock`),
 `factory/bin/health` (the predictions ledger, `health rules`, included) and
 `evals/`. This is an escalation and not a gate failure because a gate failure
 would stop the factory from ever improving its judges, while escalating keeps

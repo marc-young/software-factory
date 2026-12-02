@@ -64,7 +64,7 @@ into `PATTERN` lines, and the `diagnostician` agent turns a pattern into a
   human a change to how the factory judges or measures itself. That covers
   `reviewer-*.md`, `approver.md`, `SKILL.md`, `gate`, `route`, `health`,
   `evals/`, and in `factory/bin/job` the transition and refusal logic, `job
-  next`'s decision logic and the
+  next`'s decision code (the `Next` class and `unlock`) and the
   transcript-reading helpers (`read_run`, `agent_runs`, `sync_agent_runs` and
   others). The full list is in `.claude/agents/approver.md`.
 - **Protected paths:** `protected_paths` in `config.json` lists

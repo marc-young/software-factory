@@ -71,7 +71,9 @@ ESCALATE if any of them fails, or if the change:
   `.claude/agents/reviewer-*.md`, `.claude/agents/approver.md`,
   `.claude/skills/factory/SKILL.md`, `factory/bin/gate`, `factory/bin/route`;
   in `factory/bin/job`, the code that decides moves (`TRANSITIONS` and the
-  refusals in `advance`, `review` and `merge`) or measures the factory's agents
+  refusals in `advance`, `review` and `merge`; `job next`'s decision code: the
+  `Next` class with all its methods, `move` included, and `unlock`) or
+  measures the factory's agents
   (`agent_runs`, `sync_agent_runs`, the Factory metrics group, and the
   transcript-reading helpers they call: `job_transcripts`, `read_run`,
   `file_verdict`, `VERDICT_IN_REPLY`); or, once they exist,
