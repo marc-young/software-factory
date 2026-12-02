@@ -10,6 +10,7 @@ Usage:
   job queue                      what /factory run should do with each labeled issue
   job create <issue>             new job for an open `factory` issue; prints the job id
   job advance <job> <stage>      move a job to <stage>, or refuse
+  job next <job> [<name> [--limit]]  make every deterministic move, then print the orchestrator's next action(s)
   job merge <job>                APPROVE → sync with the base branch, gate if that changed it, merge the PR
   job feedback <job>             needs-human → build, with your feedback (stdin) as feedback-<k>.md
   job reject <job>               needs-info or needs-human → rejected, with your reason (stdin) as rejection.md
@@ -23,6 +24,7 @@ FACTORY_GH, a path to a Python script, runs in place of `gh` (for tests).
 FACTORY_METRICS_TIMEOUT, in seconds, replaces factory/metrics.sh's 60-second timeout (for tests).
 """
 
+import copy
 import json
 import os
 import re
@@ -148,6 +150,28 @@ def load(job_id):
         _locks[job_id] = open(job_dir(job_id) / ".lock", "a")
         lock_exclusive(_locks[job_id])
     return json.loads(path.read_text())
+
+
+def unlock(job_id):
+    """Release a job's lock before running a script that takes it (factory/bin/route)."""
+    f = _locks.pop(job_id)
+    if fcntl:
+        fcntl.flock(f, fcntl.LOCK_UN)
+    else:
+        f.seek(0)
+        msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
+    f.close()
+
+
+def next_state(job):
+    """job.json's `next` object, which `job next` keeps; a job without one reads as empty."""
+    if not job.get("next"):
+        job["next"] = {}
+    n = job["next"]
+    for key in ("running", "live", "resumed"):
+        n.setdefault(key, [])
+    n.setdefault("cause", None)
+    return n
 
 
 def save(job):
@@ -919,6 +943,7 @@ def advance(job, stage):
     elif old == "spec":
         require((d / "spec.md").exists(), "spec.md doesn't exist")
         next_round(job)
+        next_state(job)["cause"] = "spec"
 
     elif old == "build" and stage == "gate":
         require_build_status(job, "READY")
@@ -957,6 +982,7 @@ def advance(job, stage):
                               f"See round-{job['round']}/checks.md.")
             else:
                 next_round(job)
+                next_state(job)["cause"] = "gate"
 
     elif old == "review":
         check_reviews_done(job)
@@ -973,6 +999,7 @@ def advance(job, stage):
                               f"from: {', '.join(changes)}.")
             else:
                 next_round(job)
+                next_state(job)["cause"] = "review"
 
     elif old == "approve":
         want = "APPROVE" if stage == "merging" else "ESCALATE"
@@ -985,6 +1012,8 @@ def advance(job, stage):
                 "use `job feedback` to send a job back to the builder")
         job["round_limit"] = job["round"] + CONFIG["max_rounds"]
         next_round(job)
+        k = max(int(p.stem.removeprefix("feedback-")) for p in feedback)
+        next_state(job)["cause"] = f"feedback-{k}"
         label("issue", job["issue"], remove=LABELS["needs_human"])
 
     if stage == "needs-human":
@@ -999,6 +1028,7 @@ def advance(job, stage):
 
     job["stage"] = stage
     job["ended"] = now() if stage in TERMINAL | WAITING else None
+    next_state(job)["resumed"] = []  # the one-time resumes count per stage visit
     return job
 
 
@@ -1125,7 +1155,7 @@ def cmd_queue():
         print("\t".join(str(c) for c in row))
 
 
-def cmd_merge(job):
+def cmd_merge(job, say=print):
     sync(job)
     if job["stage"] == "approve":
         save(advance(job, "merging"))
@@ -1134,13 +1164,13 @@ def cmd_merge(job):
     if job["pr"] and pr_state(job) == "MERGED":
         save(advance(sync(job), "merged"))
         remove_worktree(job)
-        print(f"{job['id']}: merged PR #{job['pr']}")
+        say(f"{job['id']}: merged PR #{job['pr']}")
         return
 
     def fail(why):
         escalate(job, why)
         save(advance(sync(job), "needs-human"))
-        print(f"{job['id']}: needs-human: {why.splitlines()[0]}")
+        say(f"{job['id']}: needs-human: {why.splitlines()[0]}")
 
     git(job, "fetch", "origin", BASE)
     before = git(job, "rev-parse", "HEAD").stdout.strip()
@@ -1156,7 +1186,7 @@ def cmd_merge(job):
         why = (f"syncing with {BASE} changed nothing, and commit {head[:7]} passed the gate "
                f"in round {job['round']} (round-{job['round']}/checks.md)")
         (round_dir(job) / "merge-checks.md").write_text(f"GATE: PASS\nCOMMIT: {head}\n\n## Summary\n- Gate skipped: {why}\n")
-        print(f"{job['id']}: merge gate skipped: {why}")
+        say(f"{job['id']}: merge gate skipped: {why}")
     else:
         # Through sys.executable: Windows can't start a script by its shebang.
         gate = subprocess.run([sys.executable, str(BIN / "gate"), job["id"], "--merge"],
@@ -1175,7 +1205,7 @@ def cmd_merge(job):
     run(["git", "push", "origin", "--delete", job["branch"]], check=False)
     save(advance(sync(job), "merged"))
     remove_worktree(job)
-    print(f"{job['id']}: merged PR #{job['pr']}")
+    say(f"{job['id']}: merged PR #{job['pr']}")
 
 
 def cmd_feedback(job, text):
@@ -1224,6 +1254,315 @@ def cmd_agents(job, spec):
     save(job)
 
 
+# ---- job next: the orchestrator's next action ------------------------------
+
+
+def one_line(text):
+    return " ".join(str(text).split())
+
+
+class Next:
+    """`job next`: make every move the job's files and exit codes decide, then say what the orchestrator does.
+
+    Actions are tuples: ("SPAWN", agent, model, name, prompt), ("RESUME", name, message),
+    ("WAIT",), ("DONE", stage) or ("STOP", reason).
+    """
+
+    def __init__(self, job):
+        self.job = job
+        self.moved = []
+
+    @property
+    def state(self):
+        return next_state(self.job)
+
+    # -- Prompts
+
+    def header(self):
+        j = self.job
+        return (f"Job: {j['id']}. Job folder: {job_dir(j['id']).as_posix()}/. Main checkout: {REPO.as_posix()}. "
+                f"Worktree: {j['worktree']}. Branch: {j['branch']}. Base: origin/{BASE}. Issue: #{j['issue']}.")
+
+    def port(self, offset=0):
+        n = int(self.job["id"].split("-")[0])
+        return CONFIG["ports"]["base"] + CONFIG["ports"]["step"] * n + offset
+
+    def name(self, agent, reviewer=None):
+        if reviewer:
+            return f"reviewer-{reviewer}-{self.job['id']}-r{self.job['round']}"
+        return f"{agent}-{self.job['id']}"
+
+    def build_body(self):
+        """The builder's prompt for the current round, after the header."""
+        n, cause = self.job["round"], self.state["cause"]
+        body = f"Build round {n}. Port: {self.port()}."
+        if cause == "gate":
+            body += f" The gate failed: read round-{n - 1}/checks.md and checks.log, fix it, and update build.md."
+        elif cause == "review":
+            body += (f" Round {n - 1} reviews are in round-{n - 1}/. Address every VERDICT: CHANGES, "
+                     f"and update build.md for round {n}.")
+        elif cause and cause.startswith("feedback-"):
+            body += f" The user gave feedback: read {cause}.md and address it, and update build.md for round {n}."
+        elif cause is None and n > 1:
+            body += (f" Round {n - 1}'s results are in round-{n - 1}/, and the user's feedback, if any, in the "
+                     f"newest feedback-<k>.md: address them, and update build.md for round {n}.")
+        return body
+
+    def body(self, agent, reviewer=None):
+        """The step's prompt for an agent, after the header."""
+        if agent == "builder":
+            return self.build_body()
+        if reviewer:
+            offset = {"ux": 1, "ui": 2}.get(reviewer)
+            return f"Review round {self.job['round']}." + (f" Port: {self.port(offset)}." if offset else "")
+        if agent == "approver":
+            return f"PR: #{self.job['pr']}. Final round: {self.job['round']}."
+        return ""
+
+    def spawn(self, agent, reviewer=None, resuming=None):
+        body = self.body(agent, reviewer)
+        prompt = f"{self.header()} {body}" if body else self.header()
+        if resuming:
+            prompt += f" You are resuming: {resuming}"
+        model = self.job["agents"]["reviewers"][reviewer] if reviewer else "-"
+        return ("SPAWN", agent, model, self.name(agent, reviewer), prompt)
+
+    def spawn_builder(self):
+        """A new builder for the current round, told it is resuming."""
+        return self.spawn("builder", resuming=f"a previous builder may have stopped partway through round "
+                                              f"{self.job['round']}. Read build.md and git log to see how far "
+                                              f"it got, then finish the round.")
+
+    def resume(self, agent, message, reviewer=None):
+        """RESUME a live agent; spawn one told it is resuming when this session can't address it."""
+        name = self.name(agent, reviewer)
+        if name in self.state["live"]:
+            return ("RESUME", name, f"{self.header()} {message}")
+        return self.spawn(agent, reviewer, resuming=message)
+
+    # -- Moves
+
+    def move(self, stage, what):
+        before = copy.deepcopy(self.job)
+        try:
+            advance(sync(self.job), stage)
+        except Refused:
+            self.job.clear()
+            self.job.update(before)
+            raise
+        save(sync(self.job))
+        self.moved.append(f"MOVED {self.job['id']} #{self.job['issue']}: {what}")
+
+    def miss(self, agent, file, message, reviewer=None):
+        """The missing-file rule: one resume per stage visit, then STOP."""
+        key = f"{agent}:r{self.job['round']}" if agent == "builder" or reviewer else agent
+        if key in self.state["resumed"]:
+            return [("STOP", f"{agent} returned without {file} after its one resume")]
+        self.state["resumed"].append(key)
+        return [self.resume(agent, message, reviewer)]
+
+    def missing_file(self, agent, file):
+        path = f"{job_dir(self.job['id']).as_posix()}/{file}"
+        return self.miss(agent, file, f"Your file {path} is missing. It is required: write it, then reply.")
+
+    def route(self):
+        """factory/bin/route takes the job lock, so release it around the call. A STOP action on failure."""
+        job_id = self.job["id"]
+        save(self.job)
+        unlock(job_id)
+        res = subprocess.run([sys.executable, str(BIN / "route"), job_id], capture_output=True, text=True)
+        self.job.clear()
+        self.job.update(load(job_id))
+        if res.returncode != 0:
+            return [("STOP", f"factory/bin/route {job_id} failed: {(res.stderr or res.stdout).strip()}")]
+        return None
+
+    # -- Steps
+
+    def start(self):
+        stage = self.job["stage"]
+        if stage == "intake":
+            return [self.spawn("intake")]
+        if stage == "spec":
+            return [self.spawn("spec-writer")]
+        if stage == "build":
+            return [self.spawn_builder()]
+        if stage == "gate":
+            return self.gate()
+        if stage == "review":
+            missing = [r for r in reviewers(self.job) if not (round_dir(self.job) / f"review-{r}.md").exists()]
+            return [self.spawn(f"reviewer-{r}", r) for r in missing] or self.reviews_done()
+        if stage == "approve":
+            return [self.spawn("approver")]
+        if stage == "merging":
+            return self.merge()
+        if stage == "needs-info" and replied_since_question(fetch_issue(self.job["issue"])):
+            self.move("intake", "author replied: needs-info → intake")
+            return [self.spawn("intake")]
+        return [("DONE", stage)]
+
+    def step_agents(self):
+        """{name: (agent, reviewer)} for the agents of the job's current step."""
+        stage = self.job["stage"]
+        if stage == "review":
+            return {self.name(f"reviewer-{r}", r): (f"reviewer-{r}", r) for r in reviewers(self.job)}
+        agent = {"intake": "intake", "spec": "spec-writer", "build": "builder", "approve": "approver"}.get(stage)
+        return {self.name(agent): (agent, None)} if agent else {}
+
+    def returned(self, name, limit):
+        stage = self.job["stage"]
+        if stage in TERMINAL | WAITING:
+            return [("DONE", stage)]
+        agents = self.step_agents()
+        if name not in agents:
+            return [("STOP", f"{name} isn't an agent of {self.job['id']}'s {stage} step")]
+        agent, reviewer = agents[name]
+        if limit:
+            return [self.spawn_builder() if agent == "builder" else self.spawn(agent, reviewer)]
+        if reviewer:
+            return self.reviewer_returned(reviewer)
+        return {"intake": self.intake_returned, "spec-writer": self.spec_returned,
+                "builder": self.builder_returned, "approver": self.approver_returned}[agent]()
+
+    def intake_returned(self):
+        path = job_dir(self.job["id"]) / "intake.md"
+        if not path.exists():
+            return self.missing_file("intake", "intake.md")
+        decision = header(path).get("DECISION")
+        if decision == "ACCEPT":
+            stop = self.route()
+            if stop:
+                return stop
+            self.move("spec", f"intake ACCEPT → spec (reviewers: {', '.join(reviewers(self.job))})")
+            return [self.spawn("spec-writer")]
+        if decision == "NEEDS-INFO":
+            self.move("needs-info", "intake NEEDS-INFO → needs-info")
+            return [("DONE", "needs-info")]
+        if decision == "REJECT":
+            self.move("rejected", "intake REJECT → rejected")
+            remove_worktree(self.job)
+            return [("DONE", "rejected")]
+        return [("STOP", f"intake.md says DECISION: {decision}, not ACCEPT, NEEDS-INFO or REJECT")]
+
+    def spec_returned(self):
+        if not (job_dir(self.job["id"]) / "spec.md").exists():
+            return self.missing_file("spec-writer", "spec.md")
+        self.move("build", "spec → build (round 1)")
+        return [self.spawn("builder")]
+
+    def builder_returned(self):
+        n, job_id = self.job["round"], self.job["id"]
+        status = first_line(job_dir(job_id) / "build.md")
+        m = re.fullmatch(r"STATUS: (READY|BLOCKED) \(round (\d+)\)", status or "")
+        if not m or int(m[2]) != n:
+            return self.miss("builder", "build.md",
+                             f"Build round {n}. Port: {self.port()}. build.md has no STATUS line for round {n}. "
+                             f"Finish round {n} and write build.md, then reply.")
+        if m[1] == "BLOCKED":
+            self.move("needs-human", f"build BLOCKED in round {n} → needs-human")
+            return [("DONE", "needs-human")]
+        try:
+            self.move("gate", f"build READY → gate (round {n})")
+        except Refused as e:
+            if "builder:advance" in self.state["resumed"]:
+                return [("STOP", f"factory/bin/job advance {job_id} gate refused again: {e}")]
+            self.state["resumed"].append("builder:advance")
+            return [self.resume("builder", f"factory/bin/job advance {job_id} gate refused: {e}. Fix it, then reply.")]
+        return self.gate()
+
+    def gate(self):
+        # Through sys.executable: Windows can't start a script by its shebang. gate takes no job lock.
+        res = subprocess.run([sys.executable, str(BIN / "gate"), self.job["id"]], capture_output=True, text=True)
+        n = self.job["round"]
+        if res.returncode == 0:
+            self.move("review", f"gate PASS → review ({', '.join(reviewers(self.job))})")
+            return [self.spawn(f"reviewer-{r}", r) for r in reviewers(self.job)]
+        if res.returncode == 1:
+            if n >= self.job["round_limit"]:
+                self.move("needs-human", f"gate FAIL in round {n}, the last → needs-human")
+                return [("DONE", "needs-human")]
+            self.move("build", f"gate FAIL → build (round {n + 1})")
+            return [self.resume("builder", self.build_body())]
+        return [("STOP", f"factory/bin/gate {self.job['id']} exited {res.returncode}: "
+                         f"{(res.stderr or res.stdout).strip()}")]
+
+    def reviewer_returned(self, reviewer):
+        n, actions = self.job["round"], []
+        if not (round_dir(self.job) / f"review-{reviewer}.md").exists():
+            actions = self.miss(f"reviewer-{reviewer}", f"round-{n}/review-{reviewer}.md",
+                                f"Your review round-{n}/review-{reviewer}.md is missing. It is required: save it "
+                                f"with factory/bin/job review {self.job['id']} {reviewer}, then reply.", reviewer)
+            if actions[0][0] == "STOP":
+                return actions
+        names = self.step_agents()
+        if actions or any(name in names for name in self.state["running"]):
+            return actions or [("WAIT",)]
+        return self.reviews_done()
+
+    def reviews_done(self):
+        job = sync(self.job)
+        try:
+            check_reviews_done(job)
+        except Refused as e:
+            return [("STOP", str(e))]
+        changes = [r for r, v in job["reviews"].items() if v == "CHANGES"]
+        n = job["round"]
+        if not changes:
+            self.move("approve", "reviews PASS → approve")
+            return [self.spawn("approver")]
+        if n >= job["round_limit"]:
+            self.move("needs-human", f"reviews CHANGES ({', '.join(changes)}) in round {n}, the last → needs-human")
+            return [("DONE", "needs-human")]
+        self.move("build", f"reviews CHANGES ({', '.join(changes)}) → build (round {n + 1})")
+        return [self.resume("builder", self.build_body())]
+
+    def approver_returned(self):
+        line = first_line(job_dir(self.job["id"]) / "decision.md")
+        if line is None:
+            return self.missing_file("approver", "decision.md")
+        if line == "APPROVE":
+            self.move("merging", "approver APPROVE → merging")
+            return self.merge()
+        if line == "ESCALATE":
+            self.move("needs-human", "approver ESCALATE → needs-human")
+            return [("DONE", "needs-human")]
+        return [("STOP", f"decision.md starts with {line!r}, not APPROVE or ESCALATE")]
+
+    def merge(self):
+        lines = []
+        cmd_merge(self.job, say=lines.append)
+        prefix = f"{self.job['id']}: "
+        self.moved += [f"MOVED {self.job['id']} #{self.job['issue']}: {line.removeprefix(prefix)}" for line in lines]
+        return [("DONE", self.job["stage"])]
+
+    # -- The call
+
+    def run(self, name=None, limit=False):
+        state = self.state
+        if name is None:
+            state["running"], state["live"] = [], []
+        elif name in state["running"]:
+            state["running"].remove(name)
+        try:
+            actions = self.start() if name is None else self.returned(name, limit)
+        except Refused as e:
+            actions = [("STOP", str(e))]
+        state = self.state
+        lines = list(self.moved)
+        for a in actions:
+            if a[0] == "SPAWN":
+                state["running"] += [a[3]] if a[3] not in state["running"] else []
+                state["live"] += [a[3]] if a[3] not in state["live"] else []
+                lines += [f"SPAWN {a[1]} {a[2]} {a[3]}", one_line(a[4])]
+            elif a[0] == "RESUME":
+                state["running"] += [a[1]] if a[1] not in state["running"] else []
+                lines += [f"RESUME {a[1]}", one_line(a[2])]
+            else:
+                lines.append(" ".join([a[0], *(one_line(x) for x in a[1:])]))
+        save(sync(self.job))
+        print("\n".join(lines))
+
+
 def elapsed(job):
     start = datetime.fromisoformat(job["started"].replace("Z", "+00:00"))
     end = datetime.fromisoformat(job["ended"].replace("Z", "+00:00")) if job["ended"] else datetime.now(timezone.utc)
@@ -1260,6 +1599,9 @@ def main(argv):
             if job["stage"] in TERMINAL:
                 remove_worktree(job)
             print(f"{job['id']}: {job['stage']} (round {job['round']})")
+        elif (cmd == "next" and 1 <= len(args) <= 3 and not any(a.startswith("-") for a in args[:2])
+              and args[2:] in ([], ["--limit"])):
+            Next(resolve(args[0])).run(args[1] if len(args) > 1 else None, len(args) == 3)
         elif cmd == "merge" and len(args) == 1:
             cmd_merge(resolve(args[0]))
         elif cmd == "feedback" and len(args) == 1:
