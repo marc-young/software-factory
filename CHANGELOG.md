@@ -10,6 +10,16 @@ the upstream commits it fetches; for every entry that is new since the
 project's `factory/UPSTREAM`, it applies the applied steps in its commit and
 prints the manual steps. See "Writing a changelog entry" in INSTALL.md.
 
+## #128: Add job next, which picks the orchestrator's next action
+
+The orchestrator now follows `factory/bin/job next <id> [<name> [--limit]]`. It
+makes every deterministic move of a job (route, advance, gate, merge, sync) and
+prints what to do next: `SPAWN`, `RESUME`, `WAIT`, `DONE` or `STOP`. The
+last-round rule, the missing-file rule and waiting for every reviewer moved
+from `SKILL.md` into the script. `job.json` gets a `next` object that records
+the running agents, the resumes used and why the current round began. The
+existing `Bash(factory/bin/job:*)` permission already allows it.
+
 ## #127: Publish the branch in advance build→gate
 
 `factory/bin/job advance <id> gate` from `build` now publishes the branch: it

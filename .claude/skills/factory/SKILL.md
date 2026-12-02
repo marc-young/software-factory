@@ -50,7 +50,7 @@ through the scripts. `factory/jobs/` is gitignored runtime state.
 <repo>/factory/config.local.json               the project's changes to config.json; merged over it
 <repo>/factory/local/<agent>.md                the project's additions for one agent
 <repo>/factory/checks.sh                       the repo's checks; the gate runs it
-<repo>/factory/bin/job                         the only writer of job.json
+<repo>/factory/bin/job                         the only writer of job.json; job next picks your next action
 <repo>/factory/bin/gate                        runs checks.sh in a worktree → round-N/checks.md
 <repo>/factory/bin/route                       risk + surfaces → the job's agents
 <repo>/factory/bin/resume-at                   limits.json → the cron time to resume at after a limit
@@ -77,135 +77,50 @@ agent and for the human, not for you. Your context has to last the whole run.
 
 ## Spawning agents
 
-Spawn every agent with the Agent tool, in the background, with
-`subagent_type` set to the agent's name. Pass `model` from `job.json`
-`agents` for the reviewers, and never for intake, spec-writer, builder or
-approver: their frontmatter sets it. Each agent replies with one line;
-you are notified when it finishes, and you advance that job then. While agents
-run, don't poll and don't wait: end your turn with a one-line status.
+Spawn every agent with the Agent tool, in the background. Each agent replies
+with one line; you are notified when it finishes. While agents run, don't poll
+and don't wait: end your turn with a one-line status. If `SendMessage` is a
+deferred tool, load it with ToolSearch before its first use.
 
-Every prompt starts with the job's header, built from `job.json`:
-
-```
-Job: <id>. Job folder: <repo>/factory/jobs/<id>/. Main checkout: <repo>. Worktree: <worktree>. Branch: <branch>. Base: origin/<base>. Issue: #<issue>.
-```
-
-`<header>` below means that line. Keep `Job folder: <path>/` exactly as shown:
-the job's cost is found by that string.
-
-Agents that open pages get ports. With `n` the job number (`004` → 4), the
-builder gets `5100 + 10n`, `reviewer-ux` `5101 + 10n` and `reviewer-ui`
-`5102 + 10n` (`ports` in `config.json`).
-
-To resume an agent with `SendMessage`, address it by the name you gave it when
-you spawned it, if the Agent tool takes a name; otherwise by the agent id in
-the Agent tool's spawn result. Note that id when you spawn an agent you may
-need to resume: the builder, and every agent the missing-file rule covers. If
-`SendMessage` is a deferred tool, load it with ToolSearch before its first use.
-When you have neither a name nor an id (another session spawned the agent, or
-the session restarted), spawn a new agent of the same type with the same
-`<header>` and its step's prompt, and tell it that it is resuming and what it
-must finish. For the missing-file rule, this new agent counts as the one
-resume: if its file is still missing when it returns, stop this job and tell
-the user.
-
-When the Agent tool takes a name, name the builder `builder-<id>` and resume it
-by that name; otherwise resume it by its agent id. When this session can't
-address it, spawn a new `builder` told it is resuming (it reads `build.md` and
-`git log` to see how far the last one got). Start every message to it with
-`<header>` too.
+`job next` builds every job agent's prompt and port. For evals, agents that
+open pages get ports by the same rule: with `n` the job number (`004` → 4),
+`reviewer-ux` gets `5101 + 10n` and `reviewer-ui` `5102 + 10n` (`ports` in
+`config.json`).
 
 An agent that ends with a usage-limit error instead of its one-line reply has
-not failed. Don't `advance` its job: run the job's current step again, as under
-**Resuming**.
+not failed. Report it with `factory/bin/job next <id> <name> --limit` (see
+**Running a job**), which runs its step again.
 
-An agent that returns without its file (`intake.md`, `spec.md`, `build.md`,
-`decision.md` or `round-<N>/review-<r>.md`) has given no result, even if its
-reply has a verdict. For a reviewer, the file is the review that
-`factory/bin/job review` saved. Resume that agent once with `SendMessage`, by
-name or agent id (or spawn a new one told it is resuming when you have neither,
-as above):
-`<header> Your file <path> is missing. It is required: write it, then reply.`
-For a reviewer, the message is
-`<header> Your review round-<N>/review-<r>.md is missing. It is required: save it with factory/bin/job review <id> <r>, then reply.`
-If the file is still missing when it returns, stop this job and tell the user
-which agent and which file. Never write the file for the agent, and never run
-`factory/bin/job review` on a reviewer's behalf. A usage-limit
-error is not a missing file: run the step again, as above. The steps below call
-this the missing-file rule.
+An agent that returns without its file has given no result, even if its reply
+has a verdict. The missing-file rule gives it one resume: if its file is still
+missing when that returns, the job stops. Never write an agent's file for it,
+and never run `factory/bin/job review` on a reviewer's behalf.
 
-## Advancing a job
+## Running a job
 
-Each step below runs when the previous agent or script finishes. Report one
-short line per transition, e.g. `004-dark-mode #12: gate PASS → reviewing (code, ux, ui)`.
+`factory/bin/job next` makes every deterministic move of a job (route, advance,
+gate, merge, sync) and prints what you do next. You carry it out, nothing more.
 
-**intake.** Spawn `intake` with `<header>`. When it returns, read its
-decision (if `intake.md` is missing, apply the missing-file rule):
+- When you start or resume a job, run `factory/bin/job next <id>`.
+- After each agent's reply, run `factory/bin/job next <id> <name>`, with the
+  name `job next` gave that agent.
+- After an agent's usage-limit error, follow **Restart after a limit**, then run
+  `factory/bin/job next <id> <name> --limit`.
 
-- `ACCEPT`: run `factory/bin/route <id>`, then `factory/bin/job advance <id> spec`
-  (it comments on the issue and creates the worktree). Go to **spec**.
-- `NEEDS-INFO`: `factory/bin/job advance <id> needs-info`. The job parks until
-  the author replies.
-- `REJECT`: `factory/bin/job advance <id> rejected`.
+Its output is zero or more `MOVED` lines, then the actions. Relay each `MOVED`
+line to the user as one short status line. Then do exactly what the rest says,
+all of it in one message:
 
-**spec.** Spawn `spec-writer` with `<header>`. When it returns,
-`factory/bin/job advance <id> build` and go to **build**. If it refuses because
-`spec.md` doesn't exist, apply the missing-file rule to `spec-writer`.
-
-**build.** Spawn or resume the builder with
-`<header> Build round <N>. Port: <port>.` plus what this round is for: the
-gate's `round-<N-1>/checks.md`, the reviews in `round-<N-1>/`, or
-`feedback-<k>.md`. When it returns, read `build.md`'s first line:
-
-- `STATUS: READY (round <N>)`: `factory/bin/job advance <id> gate`, then go to
-  **gate**. If `advance` refuses (wrong branch, a dirty tree, no commits, a
-  failed push or `gh` call), resume
-  the builder once with the refusal. If it refuses again, stop this job and tell
-  the user.
-- `STATUS: BLOCKED (round <N>)`: `factory/bin/job advance <id> needs-human`.
-- If `build.md` is missing, or `advance` refuses because it names another round
-  or no round, the builder stopped before it finished the round. Apply the
-  missing-file rule: resume it once to finish round `<N>` and write `build.md`.
-  If `build.md` is still missing or `advance` refuses again, stop this job and
-  tell the user.
-
-**gate.** Run `factory/bin/gate <id>`. It prints `GATE: PASS` or `GATE: FAIL`.
-
-- PASS: `factory/bin/job advance <id> review` and go to **review**.
-- FAIL: `factory/bin/job advance <id> build`. If it refuses because this was the
-  last round, `factory/bin/job advance <id> needs-human` instead. Otherwise
-  resume the builder for the next round with
-  `The gate failed: read round-<N-1>/checks.md and checks.log, fix it, and update build.md.`
-  No reviewer runs on a failing build.
-
-**review.** Spawn every reviewer in `job.json` `agents.reviewers` **in one
-message**, so they run in parallel: `subagent_type` `reviewer-<r>`, model from
-the same map, prompt `<header> Review round <N>.` plus the port for `ux` and
-`ui`. **WAIT FOR ALL.** Each time one finishes, run
-`factory/bin/job sync <id>` so the dashboard fills in. If `sync` still shows a
-finished reviewer `pending`, its `round-<N>/review-<r>.md` is missing: apply the
-missing-file rule to that reviewer only, with the reviewer's message (save it
-with `factory/bin/job review <id> <r>`), and keep waiting for the others. Don't
-advance until every reviewer has its file, or the job has been stopped. When
-every reviewer has finished:
-
-- all PASS: `factory/bin/job advance <id> approve`, then spawn `approver` with
-  `<header> PR: #<pr>. Final round: <N>.`
-- any CHANGES: `factory/bin/job advance <id> build` (or `needs-human` when it
-  refuses because this was the last round), then resume the builder:
-  `Round <N-1> reviews are in round-<N-1>/. Address every VERDICT: CHANGES, and update build.md for round <N>.`
-
-**approve.** When the approver returns, read `decision.md`'s first line (if
-`decision.md` is missing, apply the missing-file rule):
-
-- `APPROVE`: `factory/bin/job merge <id>`. It syncs the branch with the base,
-  runs the gate again if the sync changed the branch, pushes, and merges the
-  PR, ending in `merged`. If any of that fails it moves the job to `needs-human` and says why.
-- `ESCALATE`: `factory/bin/job advance <id> needs-human`. It marks the PR ready,
-  posts the decision on it and labels the issue `factory:needs-human`.
-
-A job is finished for this run when it reaches `merged`, `rejected`,
-`needs-info` or `needs-human`.
+- `SPAWN <agent> <model> <name>`, followed by the prompt line: spawn it with
+  the Agent tool in the background, `subagent_type` `<agent>`, `model` unless
+  it is `-`, and the prompt line verbatim. Name it `<name>` if the Agent tool
+  takes a name; otherwise note `<name>` with the agent id from the spawn result.
+- `RESUME <name>`, followed by the message line: send the message verbatim with
+  `SendMessage`, to `<name>` or the agent id you noted for it.
+- `WAIT`: other agents of the job are still running. End your turn.
+- `DONE <stage>`: the job is finished for this run (`merged`, `rejected`,
+  `needs-info` or `needs-human`).
+- `STOP <reason>`: the job is finished for this run. Tell the user the reason.
 
 A person can merge a job's PR by hand at any stage. `factory/bin/job queue`
 then moves the job to `merged`; stop any agents still running for it.
@@ -230,8 +145,8 @@ stage, and later `queue` runs retry the cleanup.
    `needs-info → intake` move refuse when no slot is free.
 3. Start every `resume` and `new` line, nothing else. Don't judge issues
    yourself: every new issue goes to intake, which decides whether it gets
-   built. For a new issue, `factory/bin/job create <n>` prints the job id;
-   start it at **intake**.
+   built. For a new issue, `factory/bin/job create <n>` prints the job id. Start
+   each job with `factory/bin/job next <id>` (see **Running a job**).
 4. Each time a job finishes, run `factory/bin/job queue` again and start its
    `resume` lines you aren't already running and its `new` lines.
 5. When nothing is queued or running, print `factory/bin/job summary <ids>`
@@ -246,18 +161,9 @@ stage, and later `queue` runs retry the cleanup.
    line, offer `/factory diagnose` in one line. Never run it without being
    asked.
 
-**Resuming.** State lives in files, so a new session picks up where a dead one
-stopped. For a `resume` job, run its stage's step again: `intake` and `spec`
-respawn their agent; `build` spawns a new builder told it is resuming (it reads
-`build.md` and `git log` to see how far the last one got); `gate` runs the
-gate; `review` spawns only the reviewers whose `review-<r>.md` is missing in
-the current round; `approve` respawns the approver; `merging` runs
-`factory/bin/job merge <id>`. A `needs-info` job the author has answered shows
-as `resume`: run `factory/bin/job advance <id> intake` and go to **intake**.
-
-**Restart after a limit.** When `/factory run` starts, and each time you
-advance a job, run `factory/bin/resume-at` unless `factory/resume.off` exists.
-It prints one line: the cron, the local time and the reason, separated by
+**Restart after a limit.** When `/factory run` starts, and each time
+`job next` moves a job, run `factory/bin/resume-at` unless `factory/resume.off`
+exists. It prints one line: the cron, the local time and the reason, separated by
 tabs. Keep exactly one scheduled task with prompt `/factory run`,
 `recurring: false`, at that cron. Check `CronList`: if a `/factory run` task is
 already booked at that cron, leave it. Otherwise `CronDelete` every
@@ -356,9 +262,8 @@ new feature, ask.
   ```
 
   It saves `feedback-<k>.md` and starts the next round with a fresh round
-  budget. Go to **build** with
-  `The user gave feedback: read feedback-<k>.md and address it, and update build.md for round <N>.`
-  and continue like any job.
+  budget. Then run `factory/bin/job next <id>` and continue like any job (see
+  **Running a job**).
 - **Rejecting or benching a `needs-info` or `needs-human` job**: pass their
   reason verbatim on stdin:
 
@@ -373,8 +278,8 @@ new feature, ask.
   issue stays open; to bring it back, delete `factory/jobs/<id>` and add the
   `factory` label again.
 - **An answer to a `needs-info` question**: post their words on the issue with
-  `gh issue comment <n> --body "<their answer>"`, then
-  `factory/bin/job advance <id> intake` and go to **intake**.
+  `gh issue comment <n> --body "<their answer>"`, then run
+  `factory/bin/job next <id>`: it moves the job back to intake and spawns it.
 - **A new feature**: create the issue, then do **/factory run <n>** with the
   new number:
 

@@ -26,13 +26,18 @@ only its own job:
 - **The orchestrator** (`.claude/skills/factory/SKILL.md`) is the session that
   runs `/factory`. It spawns agents and calls scripts, and writes nothing
   itself. It reads only the first line of each agent's file, to save context.
+  For a job, it only carries out what `factory/bin/job next` prints.
 - **The agents** (`.claude/agents/*.md`) each read files, write exactly one file
   into `factory/jobs/<job-id>/`, and reply with one line. Reviewers save their
   file through `factory/bin/job review`, never directly.
 - **The scripts** (`factory/bin/`) do every deterministic step.
   `factory/bin/job` is the only writer of `job.json`. Its `TRANSITIONS` table
   lists the legal stage moves, and its `advance`, `review` and `merge` refuse
-  illegal ones. `gate` runs `factory/checks.sh` in a job's worktree. `route`
+  illegal ones. `job next` makes every deterministic move of a job (route,
+  advance, gate, merge, sync) and prints the orchestrator's next action:
+  `SPAWN`, `RESUME`, `WAIT`, `DONE` or `STOP`. It keeps the agents it is
+  waiting on in `job.json`'s `next` object.
+  `gate` runs `factory/checks.sh` in a job's worktree. `route`
   picks the reviewers and their models from the job's risk and surfaces.
 - **State** is in `factory/jobs/<job-id>/` (gitignored) and in the job's
   worktree under `.worktrees/<job-id>/` on branch `factory/<job-id>`.
@@ -58,7 +63,8 @@ into `PATTERN` lines, and the `diagnostician` agent turns a pattern into a
 - **Changes the approver always escalates:** the approver always sends to a
   human a change to how the factory judges or measures itself. That covers
   `reviewer-*.md`, `approver.md`, `SKILL.md`, `gate`, `route`, `health`,
-  `evals/`, and in `factory/bin/job` the transition and refusal logic and the
+  `evals/`, and in `factory/bin/job` the transition and refusal logic, `job
+  next`'s decision logic and the
   transcript-reading helpers (`read_run`, `agent_runs`, `sync_agent_runs` and
   others). The full list is in `.claude/agents/approver.md`.
 - **Protected paths:** `protected_paths` in `config.json` lists
