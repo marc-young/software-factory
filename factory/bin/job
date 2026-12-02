@@ -1320,6 +1320,19 @@ class Next:
                      f"newest feedback-<k>.md: address them, and update build.md for round {n}.")
         return body
 
+    def approve_body(self):
+        """The approver's prompt: the PR, the final round and the job's input files that exist."""
+        d = job_dir(self.job["id"])
+        files = [d / name for name in ("issue.md", "intake.md", "spec.md", "build.md")]
+        feedback = [p for p in d.glob("feedback-*.md") if p.stem.removeprefix("feedback-").isdigit()]
+        files += sorted(feedback, key=lambda p: int(p.stem.removeprefix("feedback-")))
+        rounds = [p for p in d.glob("round-*") if p.is_dir() and p.name.removeprefix("round-").isdigit()]
+        for rd in sorted(rounds, key=lambda p: int(p.name.removeprefix("round-"))):
+            files += [rd / "checks.md"] + sorted(rd.glob("review-*.md"))
+        listed = ", ".join(p.relative_to(d).as_posix() for p in files if p.is_file())
+        body = f"PR: #{self.job['pr']}. Final round: {self.job['round']}. Job files: {listed}."
+        return body if feedback else body + " No feedback files."
+
     def body(self, agent, reviewer=None):
         """The step's prompt for an agent, after the header."""
         if agent == "builder":
@@ -1328,7 +1341,7 @@ class Next:
             offset = {"ux": 1, "ui": 2}.get(reviewer)
             return f"Review round {self.job['round']}." + (f" Port: {self.port(offset)}." if offset else "")
         if agent == "approver":
-            return f"PR: #{self.job['pr']}. Final round: {self.job['round']}."
+            return self.approve_body()
         return ""
 
     def spawn(self, agent, reviewer=None, resuming=None):
