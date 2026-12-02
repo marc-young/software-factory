@@ -13,6 +13,9 @@ the overview, and [`INSTALL.md`](INSTALL.md) for what the installing agent does.
   validates `factory/config.json`, parses the shell scripts, checks the skill
   and agent frontmatter, and runs the unit tests in `tests/`
   (`python3 -m unittest discover -s tests -t .`).
+- Next action: `factory/bin/job next <job> [<name> [--limit]]` makes a job's
+  deterministic moves and prints what the orchestrator does next. Its tests
+  are in `tests/test_next.py`.
 
 ## Reviewer evals
 

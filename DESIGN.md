@@ -19,10 +19,10 @@ skim a job on the dashboard and read the detail only where it matters.
 | Piece | File | Job |
 |---|---|---|
 | Queue | GitHub issues labeled `factory` | What to build. Anyone can file an issue; only people with triage or write access can label it. |
-| Orchestrator | `.claude/skills/factory/SKILL.md` | The session that runs `/factory`. Starts jobs, spawns agents, calls the scripts. Writes nothing itself. |
+| Orchestrator | `.claude/skills/factory/SKILL.md` | The session that runs `/factory`. Starts jobs and spawns what `job next` prints. Writes nothing itself. |
 | Agents | `.claude/agents/*.md` | One file per role. Each reads files, writes exactly one file, and replies with one line. Reviewers save their one file through `factory/bin/job review`. |
 | State | `factory/jobs/<job-id>/` | `job.json` plus every agent's file. Gitignored, local to the machine running the factory. |
-| Spine | `factory/bin/job`, `gate`, `route` | Deterministic. `job` is the only writer of `job.json` and refuses illegal moves. |
+| Spine | `factory/bin/job`, `gate`, `route` | Deterministic. `job` is the only writer of `job.json` and refuses illegal moves. `job next` makes a job's moves and prints the orchestrator's next action. |
 | Status line | `factory/bin/statusline` | Saves the 5-hour and weekly limit usage to `limits.json`, for the dashboard and `resume-at`. |
 | Resume time | `factory/bin/resume-at` | Reads `limits.json` and prints when to resume. The orchestrator books a one-shot `/factory run` in its own session at that time. |
 | Unattended runner | `factory/bin/unattended` | Started by the OS scheduler, if you set one up. Takes the lock `factory/logs/unattended.lock`, fast-forwards the base branch and runs one `claude -p "/factory run"`, logging to `factory/logs/`. A start while a live run holds the lock exits at once. |
@@ -71,6 +71,18 @@ are no per-job orchestrators to coordinate. Its context stays small because
 agents reply with one line and the scripts print one line; the detail lives in
 files the next agent reads. Claude Code allows 20 concurrent subagents per
 session by default, which covers three jobs with four reviewers each.
+
+**`job next` decides, the orchestrator spawns.** Every choice that depends only
+on files and exit codes is in `factory/bin/job next`: which stage comes next,
+the last-round rule, the missing-file rule's one resume, waiting for every
+reviewer, the prompts, names and ports. A script can be unit-tested, and its
+choices cost the orchestrator no context. The orchestrator runs `job next`
+when it starts a job and each time an agent returns, and carries out the
+`SPAWN`, `RESUME`, `WAIT`, `DONE` or `STOP` it prints. Spawning and
+`SendMessage` stay in the session, because only its subagents write the
+transcripts `agent_runs` reads. `job.json`'s `next` object records the agents
+running, the ones this session can address, the resumes used and why the
+current round began.
 
 **One decision at the door.** Intake decides whether the issue is worth
 building, rewrites the scope when the issue is too big or vague, and asks the
@@ -211,7 +223,10 @@ there the change is no longer exactly what upstream reviewed.
 
 **State is files, so runs resume.** Every fact the orchestrator needs is in
 `factory/jobs/`. If the session dies or compacts, a fresh `/factory run` reads
-the queue and resumes every job from its stage.
+the queue and resumes every job from its stage with a start call,
+`factory/bin/job next <id>` without an agent name. It forgets the agents the
+old session ran and runs the stage's step again: a new builder told it is
+resuming, only the reviewers whose review is missing, the gate or the merge.
 
 **Cost is measured per job.** Claude Code writes each subagent's transcript,
 with model and token counts per message, to
