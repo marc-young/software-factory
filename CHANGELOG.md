@@ -10,6 +10,14 @@ the upstream commits it fetches; for every entry that is new since the
 project's `factory/UPSTREAM`, it applies the applied steps in its commit and
 prints the manual steps. See "Writing a changelog entry" in INSTALL.md.
 
+## #133: List the queue's open issues from the REST issues endpoint
+
+`job queue` now lists the open `factory` issues from
+`gh api repos/{owner}/{repo}/issues`, paginated and without pull requests,
+because `gh issue list` returned stale results: it missed open issues and
+listed closed ones. The existing `Bash(factory/bin/job:*)` permission already
+covers it.
+
 ## #128: Add job next, which picks the orchestrator's next action
 
 The orchestrator now follows `factory/bin/job next <id> [<name> [--limit]]`. It

@@ -64,16 +64,21 @@ class FactoryTreeTest(unittest.TestCase):
         self.git("-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false",
                  "commit", "-q", "--allow-empty", "-m", "init")
 
-    def fake_gh(self, open_issues):
-        """A stand-in `gh` through FACTORY_GH: every PR is merged; `issue list` prints open_issues."""
+    def fake_gh(self, open_issues, pages=None):
+        """A stand-in `gh` through FACTORY_GH: every PR is merged; `api repos/{owner}/{repo}/issues`
+        prints open_issues, or each of pages back to back as `--paginate` does. Each call's args
+        go as one JSON line to gh-calls.jsonl next to the factory folder."""
         script = self.factory.parent / "gh.py"
+        calls = self.factory.parent / "gh-calls.jsonl"
         script.write_text(
             "import json, sys\n"
             "args = sys.argv[1:]\n"
+            f"with open({calls.as_posix()!r}, 'a', encoding='utf-8') as f:\n"
+            "    f.write(json.dumps(args) + '\\n')\n"
             "if args[:2] == ['pr', 'view']:\n"
             "    print(json.dumps({'state': 'MERGED'}))\n"
-            "elif args[:2] == ['issue', 'list']:\n"
-            f"    print(json.dumps({open_issues!r}))\n"
+            "elif args[:2] == ['api', 'repos/{owner}/{repo}/issues']:\n"
+            f"    print(''.join(json.dumps(p) for p in {pages or [open_issues]!r}))\n"
             "else:\n"
             "    sys.exit(f'fake gh: unexpected {args}')\n", encoding="utf-8")
         self.env["FACTORY_GH"] = str(script)

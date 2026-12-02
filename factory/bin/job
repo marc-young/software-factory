@@ -1104,6 +1104,19 @@ def cmd_create(number):
     print(job_id)
 
 
+def open_queue_issues():
+    """Open issues labeled for the queue, as `{"number", "title"}`. The REST endpoint, because
+    `gh issue list` returned stale results. `--paginate` prints one JSON array per page."""
+    text = gh("api", "repos/{owner}/{repo}/issues", "-X", "GET", "-f", "labels=" + LABELS["queue"],
+              "-f", "state=open", "-f", "per_page=100", "--paginate")
+    decoder, items, rest = json.JSONDecoder(), [], text.strip()
+    while rest:
+        page, end = decoder.raw_decode(rest)
+        items += page
+        rest = rest[end:].lstrip()
+    return [{"number": it["number"], "title": it["title"]} for it in items if "pull_request" not in it]
+
+
 def cmd_queue():
     """Rows in the order to start them. `resume` and `new` rows fit in the
     concurrency slots; the rest show as `hold` until a running job finishes."""
@@ -1116,8 +1129,7 @@ def cmd_queue():
     for j in jobs.values():
         if j["stage"] in TERMINAL:
             remove_worktree(j)
-    issues = gh_json("issue", "list", "--label", LABELS["queue"], "--state", "open",
-                     "--limit", "200", "--json", "number,title")
+    issues = open_queue_issues()
     open_numbers = {i["number"] for i in issues}
     running_rows, replied_rows, new_rows, other_rows = [], [], [], []
     for issue in sorted(issues, key=lambda i: i["number"]):
