@@ -30,7 +30,7 @@ Stop and tell the user if any of these fail:
 `factory/manifest.txt` lists the shipped files, one path per line (skip blank
 lines and lines starting with `#`). Copy them all from one commit, to the same
 paths in the project, unchanged, plus `factory/checks.sh`, the project-owned
-placeholder that step 2 fills in. Then record that commit in
+script that step 2 rewrites (the copy holds software-factory's own checks). Then record that commit in
 `factory/UPSTREAM`. The loop stops, and writes no `factory/UPSTREAM`, on a
 manifest path outside `.claude/` and `factory/` or with an unsafe component
 (empty, `.`, `..`, a `:`, a backslash or an 8.3 short name like `CONFIG~1.JSO`):
@@ -52,7 +52,7 @@ chmod +x factory/checks.sh factory/bin/*
 If the project already has `.claude/settings.json`, don't overwrite it: add
 the entries of this one's `permissions.allow` list to its `permissions.allow`.
 
-Don't copy `README.md`, `DESIGN.md`, `INSTALL.md`, `LICENSE`, `examples/`, `docs/` or
+Don't copy `README.md`, `DESIGN.md`, `INSTALL.md`, `LICENSE`, `examples/` or
 `tests/`. They describe the reference, not the user's project.
 
 ## 2. Adapt
@@ -194,8 +194,8 @@ form `## #<number>:`. In the factory `factory/bin/job` does this when the job
 moves to the gate, right after it opens the PR, and a `## #PRNUM:` heading left
 in fails the checks.
 
-**`factory/checks.sh`.** Replace the placeholder with the project's real
-checks: install dependencies if a fresh worktree needs them, then lint,
+**`factory/checks.sh`.** Replace the copied script, which checks
+software-factory itself, with the project's real checks: install dependencies if a fresh worktree needs them, then lint,
 typecheck, tests and build, whichever the project has. Find them in
 `AGENTS.md`, `CLAUDE.md`, `package.json` scripts, `Makefile`, `pyproject.toml`
 and CI config. The script runs with a job's worktree as its working directory.
