@@ -1,8 +1,12 @@
 # Design
 
-How the v2 factory works, and why it's built this way. The source is small
-enough to read in one sitting: one skill, eight agents, six scripts and a
-config file.
+How the factory works, and why it's built this way. The source is one skill,
+nine agents, eight scripts with two helper modules, a dashboard and a config
+file: about 4,100 lines of Python and 1,600 lines of agent and skill
+definitions, with 371 unit tests in `tests/`. That is more than one sitting's
+reading. Start with the Pieces table below, then `TRANSITIONS` and the `Next`
+class in `factory/bin/job`, which hold the state machine and the
+orchestrator's decisions.
 
 ## The idea
 
@@ -149,8 +153,9 @@ mean.
 **Agents judge what scripts can't.** Reviewers don't re-run the test suite;
 they read the diff for correctness, scope, security, UX and visual fit.
 
-**A PR per issue, merged through GitHub.** v1 merged locally, which broke when
-the main checkout was dirty or busy. v2 merges with `gh pr merge`, so branch
+**A PR per issue, merged through GitHub.** An earlier version merged locally,
+which broke when the main checkout was dirty or busy. The factory merges with
+`gh pr merge`, so branch
 protection, required checks and the PR history all apply, and your main
 checkout is never touched. Before merging, the branch is synced with `main` and
 gated again, because another job may have merged since it was tested. When the
@@ -395,16 +400,13 @@ triages its own issues.
   is gone is stale and is replaced. The lock doesn't cover a `/factory run`
   you start yourself.
 
-## What changed from v1
+## Origins
 
-| v1 | v2 | Asked for by |
-|---|---|---|
-| `/factory <feature>`, one job per session | `/factory run` drains the issue queue, `concurrency` jobs at once, one orchestrator | Alex; @spec2k5, @MrHossamsaraya |
-| Copy-paste build prompt | One install prompt pointing at this folder | @felipeclavijo1736 |
-| Every job gets all four reviewers | Fable intake rates risk and surfaces; a script routes reviewers and models | @mptrista, @Robin-ox2mz |
-| Every verdict is an LLM opinion | `checks.sh` gates before review and before merge | @Robin-ox2mz |
-| Local `git merge`, needs a clean main checkout | A PR per issue, merged with `gh pr merge` | v1 on-camera merge failures |
-| `/factory approve` | Merge the PR on GitHub | v1 |
-| The spec writer can stall on questions | Intake asks on the issue and parks the job | @acidrazor |
-| Cost invisible | Cost and time per job on the dashboard and in the run summary | the most common comment |
-| No license | GPLv3, commercial licensing available | @mapledev9335 |
+The pipeline, the original eight agents, the orchestrator skill and the first
+versions of `job`, `gate` and `route` come from the ZazenCodes software
+factory v2 (see Credits in [`README.md`](README.md)). That version already made
+these changes from its own first version: the issue queue drained by one
+orchestrator, risk-based routing of reviewers and models, a scripted gate
+before review and merge, one PR per issue merged with `gh pr merge`, intake
+questions on the issue and cost per job. Everything else on this page was
+added since, and [`CHANGELOG.md`](CHANGELOG.md) lists each change.
